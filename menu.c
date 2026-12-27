@@ -188,18 +188,38 @@ const char *DupesReplace(const std::string &FileName, const std::string &Duplica
      return trNOOP("Recording is in use!");
   // move the recording to the place and name of the duplicate first, so
   // that nothing is lost if that fails:
+  int OldResume = -1, OldFrames = 0, NewResume = -1, NewFrames = 0;
+  bool Pes = false;
   {
     LOCK_RECORDINGS_WRITE;
     cRecording *Recording = Recordings->GetByName(FileName.c_str());
     const cRecording *Other = Recordings->GetByName(Duplicate.c_str());
-    if (Recording && Other && Recording->ChangeName(Other->Name()))
-       NewFileName = Recording->FileName();
+    if (Recording && Other) {
+       OldResume = Other->GetResume();
+       OldFrames = Other->NumFrames();
+       NewResume = Recording->GetResume();
+       NewFrames = Recording->NumFrames();
+       Pes = Recording->IsPesRecording();
+       if (Recording->ChangeName(Other->Name()))
+          NewFileName = Recording->FileName();
+       }
   }
   if (NewFileName.empty())
      return trNOOP("Error while changing folder/name!");
   isyslog("dupes: moved %s to %s", FileName.c_str(), NewFileName.c_str());
   cRecordings::TouchUpdate();
   SetGone(FileName);
+  // a duplicate that has been watched makes the recording watched, at the
+  // same share of its length (cResumeFile::Save() locks the recordings):
+  if (OldResume > 0 && NewResume <= 0) {
+     int Index = OldFrames > 0 && NewFrames > 0 ? int(int64_t(OldResume) * NewFrames / OldFrames) : OldResume;
+     if (NewFrames > 0)
+        Index = std::min(Index, NewFrames - 1);
+     Index = std::max(Index, 1);
+     cResumeFile ResumeFile(NewFileName.c_str(), Pes);
+     if (ResumeFile.Save(Index))
+        isyslog("dupes: resume of %s set to %d of %d (was %d of %d)", NewFileName.c_str(), Index, NewFrames, OldResume, OldFrames);
+     }
   if (!DeleteRecording(Duplicate))
      return trNOOP("Error while deleting recording!");
   return NULL;
