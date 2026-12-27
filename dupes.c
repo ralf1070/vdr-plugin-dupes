@@ -17,7 +17,9 @@ static const char *MAINMENUENTRY  = trNOOP("Duplicates");
 class cPluginDupes : public cPlugin {
 private:
   cString RelativePath(const std::string &FileName);
+  cString RecordingFileName(const char *Arg);
   cString ListCandidates(const char *Option, int &ReplyCode);
+  cString Replace(const char *Option, int &ReplyCode);
 public:
   cPluginDupes(void);
   virtual ~cPluginDupes() override;
@@ -68,6 +70,41 @@ cString cPluginDupes::RelativePath(const std::string &FileName)
   return FileName.c_str();
 }
 
+cString cPluginDupes::RecordingFileName(const char *Arg)
+{
+  if (isnumber(Arg)) {
+     LOCK_RECORDINGS_READ;
+     if (const cRecording *Recording = Recordings->GetById(atoi(Arg)))
+        return Recording->FileName();
+     return NULL;
+     }
+  if (*Arg)
+     return *Arg == '/' ? cString(Arg) : AddDirectory(cVideoDirectory::Name(), Arg);
+  return NULL;
+}
+
+cString cPluginDupes::Replace(const char *Option, int &ReplyCode)
+{
+  char *Buffer = strdup(Option ? Option : "");
+  char *Arg = skipspace(Buffer);
+  char *Duplicate = strchr(Arg, ' ');
+  if (Duplicate)
+     *Duplicate++ = 0;
+  cString FileName = RecordingFileName(Arg);
+  cString DuplicateFileName = RecordingFileName(Duplicate ? skipspace(stripspace(Duplicate)) : "");
+  free(Buffer);
+  if (!*FileName || !*DuplicateFileName) {
+     ReplyCode = 501;
+     return "Missing or unknown recording";
+     }
+  std::string NewFileName;
+  if (const char *Error = DupesReplace(*FileName, *DuplicateFileName, NewFileName, false)) {
+     ReplyCode = 554;
+     return Error;
+     }
+  return cString::sprintf("Replaced by %s", *RelativePath(NewFileName));
+}
+
 cString cPluginDupes::ListCandidates(const char *Option, int &ReplyCode)
 {
   char *Buffer = strdup(Option ? Option : "");
@@ -80,14 +117,7 @@ cString cPluginDupes::ListCandidates(const char *Option, int &ReplyCode)
         }
      }
   stripspace(Arg);
-  cString FileName;
-  if (isnumber(Arg)) {
-     LOCK_RECORDINGS_READ;
-     if (const cRecording *Recording = Recordings->GetById(atoi(Arg)))
-        FileName = Recording->FileName();
-     }
-  else if (*Arg)
-     FileName = *Arg == '/' ? cString(Arg) : AddDirectory(cVideoDirectory::Name(), Arg);
+  cString FileName = RecordingFileName(Arg);
   free(Buffer);
   if (!*FileName) {
      ReplyCode = 501;
@@ -123,6 +153,10 @@ const char **cPluginDupes::SVDRPHelpPages(void)
     "    LSTR or by its path in the video directory. Each line has the score,\n"
     "    the cosine of the descriptions, the similarity of the names ('-' if\n"
     "    one has none) and the path of the candidate.",
+    "REPLACE <recording> <duplicate>\n"
+    "    Replace the recording <duplicate> by <recording>: move <recording> to\n"
+    "    the folder and name of <duplicate>, then delete <duplicate>. Neither\n"
+    "    may be in use. Both are given as with DUPES.",
     "STAT\n"
     "    Show the size of the index and how long it took to build.",
     "BENCH [ <max> ]\n"
@@ -137,6 +171,8 @@ cString cPluginDupes::SVDRPCommand(const char *Command, const char *Option, int 
 {
   if (strcasecmp(Command, "DUPES") == 0)
      return ListCandidates(Option, ReplyCode);
+  if (strcasecmp(Command, "REPLACE") == 0)
+     return Replace(Option, ReplyCode);
   if (strcasecmp(Command, "BENCH") == 0 || strcasecmp(Command, "STAT") == 0) {
      std::shared_ptr<cDupesIndex> Index = DupesIndexer.Index();
      if (!Index) {

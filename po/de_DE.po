@@ -35,3 +35,28 @@ msgstr "Keine Dubletten gefunden"
 
 msgid "Recording info"
 msgstr "Aufzeichnung"
+
+msgid "Button$Delete"
+msgstr "Löschen"
+
+msgid "Button$Replace"
+msgstr "Ersetzen"
+
+msgid "in use"
+msgstr "in Arbeit"
+
+msgid "Recording is in use!"
+msgstr "Aufzeichnung ist in Arbeit!"
+
+msgid "Delete recording?"
+msgstr "Aufzeichnung löschen?"
+
+msgid "Error while deleting recording!"
+msgstr "Fehler beim Löschen der Aufzeichnung!"
+
+#, c-format
+msgid "Replace \"%s\"?"
+msgstr "„%s“ ersetzen?"
+
+msgid "Error while changing folder/name!"
+msgstr "Fehler beim Ändern des Ordners bzw. Namens!"

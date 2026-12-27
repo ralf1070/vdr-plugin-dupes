@@ -8,7 +8,11 @@
 #include "index.h"
 #include <vdr/menu.h>
 #include <vdr/recording.h>
+#include <vdr/interface.h>
 #include <vdr/status.h>
+#include <vdr/videodir.h>
+#include <map>
+#include <set>
 #include <time.h>
 
 #define MAXCANDIDATES  50 // most candidates shown in a list
@@ -89,17 +93,116 @@ class cDupesItem : public cOsdItem {
 private:
   std::string folder;      // for a folder
   std::string fileName;    // for a recording
+  std::string path;        // folder and name of the recording, for messages
+  bool edited;
+  bool top;                // the recording a list is about
+  bool busy;               // being recorded, cut, moved or copied
 public:
-  cDupesItem(const char *Text, const std::string &Folder, const std::string &FileName);
+  cDupesItem(const char *Text, const std::string &Folder, const std::string &FileName, const std::string &Path = "", bool Edited = false, bool Top = false, bool Busy = false);
   const std::string &Folder(void) const { return folder; }
   const std::string &FileName(void) const { return fileName; }
+  const std::string &Path(void) const { return path; }
+  bool Edited(void) const { return edited; }
+  bool Top(void) const { return top; }
+  bool Busy(void) const { return busy; }
   };
 
-cDupesItem::cDupesItem(const char *Text, const std::string &Folder, const std::string &FileName)
+cDupesItem::cDupesItem(const char *Text, const std::string &Folder, const std::string &FileName, const std::string &Path, bool Edited, bool Top, bool Busy)
 :cOsdItem(Text)
 ,folder(Folder)
 ,fileName(FileName)
+,path(Path)
 {
+  edited = Edited;
+  top = Top;
+  busy = Busy;
+}
+
+// --- deleting and moving ---------------------------------------------------
+
+static std::set<std::string> Gone; // recordings deleted or moved here, until the index catches up
+static int GoneState = 0;           // changes with Gone
+static cMutex GoneMutex;
+
+static void SetGone(const std::string &FileName)
+{
+  cMutexLock MutexLock(&GoneMutex);
+  Gone.insert(FileName);
+  GoneState++;
+}
+
+static bool IsGone(const std::string &FileName)
+{
+  cMutexLock MutexLock(&GoneMutex);
+  return Gone.count(FileName) > 0;
+}
+
+static std::set<std::string> GoneRecordings(int &State)
+{
+  cMutexLock MutexLock(&GoneMutex);
+  State = GoneState;
+  return Gone;
+}
+
+static bool GoneChanged(int State)
+{
+  cMutexLock MutexLock(&GoneMutex);
+  return State != GoneState;
+}
+
+static bool InUse(const std::string &FileName, bool ReplayOk = true)
+{
+  LOCK_RECORDINGS_READ;
+  const cRecording *Recording = Recordings->GetByName(FileName.c_str());
+  return !Recording || (Recording->IsInUse() & (ReplayOk ? ~ruReplay : ~0)) != 0;
+}
+
+static bool DeleteRecording(const std::string &FileName)
+{
+  // a replay is only stopped when called from the main thread (see InUse()):
+  if (cReplayControl::NowReplaying() && strcmp(cReplayControl::NowReplaying(), FileName.c_str()) == 0)
+     cControl::Shutdown();
+  {
+    LOCK_RECORDINGS_WRITE;
+    LOCK_DELETEDRECORDINGS_WRITE;
+    cRecording *Recording = Recordings->GetByName(FileName.c_str());
+    if (Recording) {
+       if (!Recording->Delete())
+          return false;
+       cReplayControl::ClearLastReplayed(FileName.c_str());
+       Recordings->Del(Recording, false);
+       DeletedRecordings->Add(Recording);
+       }
+  }
+  isyslog("dupes: deleted %s", FileName.c_str());
+  SetGone(FileName);
+  cVideoDiskUsage::ForceCheck();
+  cRecordings::TouchUpdate();
+  return true;
+}
+
+const char *DupesReplace(const std::string &FileName, const std::string &Duplicate, std::string &NewFileName, bool MainThread)
+{
+  NewFileName.clear();
+  if (InUse(FileName, MainThread) || InUse(Duplicate, MainThread))
+     return trNOOP("Recording is in use!");
+  // move the recording to the place and name of the duplicate first, so
+  // that nothing is lost if that fails:
+  {
+    LOCK_RECORDINGS_WRITE;
+    cRecording *Recording = Recordings->GetByName(FileName.c_str());
+    const cRecording *Other = Recordings->GetByName(Duplicate.c_str());
+    if (Recording && Other && Recording->ChangeName(Other->Name()))
+       NewFileName = Recording->FileName();
+  }
+  if (NewFileName.empty())
+     return trNOOP("Error while changing folder/name!");
+  isyslog("dupes: moved %s to %s", FileName.c_str(), NewFileName.c_str());
+  cRecordings::TouchUpdate();
+  SetGone(FileName);
+  if (!DeleteRecording(Duplicate))
+     return trNOOP("Error while deleting recording!");
+  return NULL;
 }
 
 // --- cMenuDupesFolder ------------------------------------------------------
@@ -109,6 +212,7 @@ cMenuDupesFolder::cMenuDupesFolder(const std::string &Folder)
 ,folder(Folder)
 {
   indexState = -1;
+  goneState = -1;
   SetMenuCategory(mcRecording);
   if (!folder.empty())
      SetTitle(cString::sprintf("%s - %s", tr("Duplicates"), FolderPath(folder).c_str()));
@@ -118,6 +222,7 @@ cMenuDupesFolder::cMenuDupesFolder(const std::string &Folder)
 void cMenuDupesFolder::Set(void)
 {
   std::string Selected;
+  int OldCurrent = Current();
   if (cDupesItem *Item = dynamic_cast<cDupesItem *>(Get(Current())))
      Selected = Item->FileName().empty() ? Item->Folder() : Item->FileName();
   Clear();
@@ -130,12 +235,31 @@ void cMenuDupesFolder::Set(void)
   std::vector<std::pair<std::string, int> > SubFolders;
   std::vector<int> Recordings;
   Index->Folder(folder, SubFolders, Recordings);
+  // recordings deleted or moved here don't count:
+  std::map<std::string, int> GoneCount;
+  std::set<std::string> GoneFileNames = GoneRecordings(goneState);
+  std::string Prefix = folder.empty() ? "" : folder + FOLDERDELIMCHAR;
+  for (std::set<std::string>::const_iterator g = GoneFileNames.begin(); g != GoneFileNames.end(); g++) {
+      int i = Index->Find(g->c_str());
+      if (i >= 0) {
+         const std::string &Folder = Index->Entry(i).folder;
+         if (Folder.size() > Prefix.size() && Folder.compare(0, Prefix.size(), Prefix) == 0) {
+            std::string Rest = Folder.substr(Prefix.size());
+            GoneCount[Rest.substr(0, Rest.find(FOLDERDELIMCHAR))]++;
+            }
+         }
+      }
   for (size_t i = 0; i < SubFolders.size(); i++) {
+      int Count = SubFolders[i].second - GoneCount[SubFolders[i].first];
+      if (Count <= 0)
+         continue;
       std::string Path = folder.empty() ? SubFolders[i].first : folder + FOLDERDELIMCHAR + SubFolders[i].first;
-      Add(new cDupesItem(cString::sprintf("\t%d\t%s", SubFolders[i].second, SubFolders[i].first.c_str()), Path, ""), Path == Selected);
+      Add(new cDupesItem(cString::sprintf("\t%d\t%s", Count, SubFolders[i].first.c_str()), Path, ""), Path == Selected);
       }
   for (size_t i = 0; i < Recordings.size(); i++) {
       const cDupesEntry &e = Index->Entry(Recordings[i]);
+      if (IsGone(e.fileName))
+         continue;
       int Count = Index->CandidateCount(Recordings[i]);
       cString Summary = "";
       if (Count < 0)
@@ -143,6 +267,25 @@ void cMenuDupesFolder::Set(void)
       else if (Count > 0)
          Summary = cString::sprintf("%d× %s", Count, *FormatScore(Index->BestScore(Recordings[i])));
       Add(new cDupesItem(cString::sprintf("%s\t%s\t%s", *Summary, *FormatDate(e.start), e.name.c_str()), "", e.fileName), e.fileName == Selected);
+      }
+  KeepPosition(OldCurrent);
+}
+
+void cMenuDupesFolder::KeepPosition(int OldCurrent)
+{
+  if (Current() < 0 && OldCurrent >= 0 && Count() > 0)
+     SetCurrent(Get(std::min(OldCurrent, Count() - 1)));
+}
+
+void cMenuDupesList::KeepPosition(int OldCurrent)
+{
+  if (Current() >= 0 || OldCurrent < 0)
+     return;
+  for (int i = std::min(OldCurrent, Count() - 1); i >= 0; i--) {
+      if (SelectableItem(i)) {
+         SetCurrent(Get(i));
+         break;
+         }
       }
 }
 
@@ -160,6 +303,7 @@ void cMenuDupesFolder::OpenList(const std::string &FileName)
 
 eOSState cMenuDupesFolder::ProcessKey(eKeys Key)
 {
+  bool HadSubMenu = HasSubMenu();
   eOSState state = cOsdMenu::ProcessKey(Key);
   if (state == osUnknown && Key == kOk) {
      if (cDupesItem *Item = dynamic_cast<cDupesItem *>(Get(Current()))) {
@@ -170,8 +314,10 @@ eOSState cMenuDupesFolder::ProcessKey(eKeys Key)
         return osContinue;
         }
      }
-  if (!HasSubMenu() && DupesIndexer.State() != indexState) {
+  if (!HasSubMenu() && (HadSubMenu || DupesIndexer.State() != indexState || GoneChanged(goneState))) {
      Set();
+     if (!folder.empty() && Count() == 0)
+        return osBack; // everything in here has been deleted or moved away
      Display();
      }
   return state;
@@ -183,6 +329,7 @@ class cDupesRow {
 public:
   const cDupesEntry *entry;
   double score;            // -1 for the recording the list is about
+  bool busy;
   int minutes;
   int netMinutes;
   double ErrorsPerHour(void) const { return entry->errors >= 0 && minutes > 0 ? entry->errors * 60.0 / minutes : -1; }
@@ -208,27 +355,51 @@ cMenuDupesList::cMenuDupesList(const std::string &FileName)
 :cOsdMenu(tr("Duplicates"), 6, 5, 6, 9, 9)
 ,fileName(FileName)
 {
+  edited = false;
+  topBusy = false;
   indexState = -1;
+  helpCurrent = -2;
+  handlerState = 0;
   SetMenuCategory(mcRecording);
-  SetHelp(tr("Button$Play"));
   Set();
+}
+
+void cMenuDupesList::SetHelpKeys(void)
+{
+  if (helpCurrent == Current())
+     return;
+  helpCurrent = Current();
+  cDupesItem *Item = dynamic_cast<cDupesItem *>(Get(Current()));
+  bool Replaceable = Item && !Item->Top() && Item->Edited() && edited && !Item->Busy() && !topBusy;
+  SetHelp(Item ? tr("Button$Play") : NULL, NULL, Item && !Item->Busy() ? tr("Button$Delete") : NULL, Replaceable ? tr("Button$Replace") : NULL);
 }
 
 void cMenuDupesList::Set(void)
 {
   std::string Selected;
+  int OldCurrent = Current();
   if (cDupesItem *Item = dynamic_cast<cDupesItem *>(Get(Current())))
      Selected = Item->FileName();
   Clear();
+  helpCurrent = -2;
+  if (cRecordings::GetRecordingsRead(recordingsStateKey))
+     recordingsStateKey.Remove();
+  RecordingsHandler.StateChanged(handlerState);
   indexState = DupesIndexer.State();
   std::shared_ptr<cDupesIndex> Index = DupesIndexer.Index();
   if (!Index) {
      Add(new cOsdItem(tr("Index not ready yet"), osUnknown, false));
+     SetHelpKeys();
      return;
      }
   int i = Index->Find(fileName.c_str());
+  if (i < 0 && !oldFileName.empty())
+     i = Index->Find(oldFileName.c_str()); // the index doesn't know the new place yet
+  else if (i >= 0)
+     oldFileName.clear();
   if (i < 0) {
      Add(new cOsdItem(tr("Recording not found"), osUnknown, false));
+     SetHelpKeys();
      return;
      }
   SetTitle(cString::sprintf("%s: %s", tr("Duplicates"), Index->Entry(i).name.c_str()));
@@ -241,9 +412,18 @@ void cMenuDupesList::Set(void)
   Rows.push_back(Row);
   for (size_t c = 0; c < Candidates.size() && Candidates[c].score >= SCORETHRESHOLD; c++) {
       Row.entry = &Index->Entry(Candidates[c].index);
+      if (IsGone(Row.entry->fileName))
+         continue;
       Row.score = Candidates[c].score;
       Rows.push_back(Row);
       }
+  {
+    LOCK_RECORDINGS_READ;
+    for (size_t r = 0; r < Rows.size(); r++) {
+        const cRecording *Recording = Recordings->GetByName(r ? Rows[r].entry->fileName.c_str() : fileName.c_str());
+        Rows[r].busy = !Recording || (Recording->IsInUse() & ~ruReplay) != 0;
+        }
+  }
   size_t Best = 0;
   for (size_t r = 0; r < Rows.size(); r++) {
       Rows[r].minutes = Rows[r].entry->Minutes();
@@ -251,6 +431,8 @@ void cMenuDupesList::Set(void)
       if (r && Rows[r].Compare(Rows[Best]) > 0)
          Best = r;
       }
+  edited = Rows[0].entry->edited;
+  topBusy = Rows[0].busy;
   for (size_t r = 0; r < Rows.size(); r++) {
       const cDupesRow &Row = Rows[r];
       const cDupesEntry &e = *Row.entry;
@@ -258,16 +440,69 @@ void cMenuDupesList::Set(void)
       cString Length = Row.minutes < 0 ? cString("?") : cString::sprintf("%d'", Row.minutes);
       cString Net = e.edited || Row.netMinutes < 0 ? cString("") : cString::sprintf("(%d')", Row.netMinutes);
       double Errors = Row.ErrorsPerHour();
-      cString Quality = cString::sprintf("%s %s", e.hd < 0 ? "?" : e.hd ? "HD" : "SD", Errors < 0 ? "?" : *cString::sprintf("%d/h", int(Errors + 0.5)));
+      cString Quality = Row.busy ? cString(tr("in use")) : cString::sprintf("%s %s", e.hd < 0 ? "?" : e.hd ? "HD" : "SD", Errors < 0 ? "?" : *cString::sprintf("%d/h", int(Errors + 0.5)));
       std::string Path = e.folder.empty() ? e.name : FolderPath(e.folder) + "/" + e.name;
       cString Text = cString::sprintf("%s%s\t%s\t%s\t%s\t%s\t%s", r == Best && Rows.size() > 1 ? "*" : "", *Score, *Length, *Net, *Quality, *FormatDate(e.start), Path.c_str());
-      Add(new cDupesItem(Text, "", e.fileName), e.fileName == Selected);
+      std::string FileName = r ? e.fileName : fileName;
+      Add(new cDupesItem(Text, "", FileName, Path, e.edited, r == 0, Row.busy), FileName == Selected);
       if (r == 0)
          Add(new cOsdItem("", osUnknown, false)); // sets the recording apart from its candidates
       }
   dsyslog("dupes: list of %s with %d candidates", fileName.c_str(), int(Rows.size()) - 1);
   if (Rows.size() == 1)
      Add(new cOsdItem(tr("No duplicates found"), osUnknown, false));
+  KeepPosition(OldCurrent);
+  SetHelpKeys();
+}
+
+eOSState cMenuDupesList::Delete(void)
+{
+  cDupesItem *Item = dynamic_cast<cDupesItem *>(Get(Current()));
+  if (!Item)
+     return osContinue;
+  if (InUse(Item->FileName())) {
+     Skins.Message(mtError, tr("Recording is in use!"));
+     return osContinue;
+     }
+  if (!Interface->Confirm(tr("Delete recording?")))
+     return osContinue;
+  if (!DeleteRecording(Item->FileName())) {
+     Skins.Message(mtError, tr("Error while deleting recording!"));
+     return osContinue;
+     }
+  if (Item->Top()) {
+     LastList.clear();
+     return osBack;
+     }
+  Set();
+  Display();
+  return osContinue;
+}
+
+eOSState cMenuDupesList::Replace(void)
+{
+  cDupesItem *Item = dynamic_cast<cDupesItem *>(Get(Current()));
+  if (!Item || Item->Top() || !Item->Edited() || !edited)
+     return osContinue;
+  if (InUse(fileName) || InUse(Item->FileName())) {
+     Skins.Message(mtError, tr("Recording is in use!"));
+     return osContinue;
+     }
+  if (!Interface->Confirm(cString::sprintf(tr("Replace \"%s\"?"), Item->Path().c_str())))
+     return osContinue;
+  std::string NewFileName;
+  if (const char *Error = DupesReplace(fileName, Item->FileName(), NewFileName, true)) {
+     Skins.Message(mtError, tr(Error));
+     if (NewFileName.empty())
+        return osContinue;
+     }
+  oldFileName = fileName;
+  fileName = NewFileName;
+  if (!LastList.empty())
+     LastList = fileName;
+  Set();
+  Display();
+  return osContinue;
 }
 
 eOSState cMenuDupesList::ProcessKey(eKeys Key)
@@ -287,14 +522,25 @@ eOSState cMenuDupesList::ProcessKey(eKeys Key)
                      return osReplay;
                      }
                   break;
+       case kYellow: return Delete();
+       case kBlue:   return Replace();
        default: break;
        }
      }
   else if (state == osBack)
      LastList.clear();
-  if (!HasSubMenu() && DupesIndexer.State() != indexState) {
-     Set();
-     Display();
+  if (!HasSubMenu()) {
+     bool Changed = DupesIndexer.State() != indexState || RecordingsHandler.StateChanged(handlerState);
+     if (cRecordings::GetRecordingsRead(recordingsStateKey)) {
+        recordingsStateKey.Remove();
+        Changed = true;
+        }
+     if (Changed) {
+        Set();
+        Display();
+        }
+     else
+        SetHelpKeys();
      }
   return state;
 }

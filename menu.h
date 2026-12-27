@@ -8,13 +8,18 @@
 #define __DUPES_MENU_H
 
 #include <vdr/osdbase.h>
+#include <vdr/thread.h>
 #include <string>
 
 class cMenuDupesFolder : public cOsdMenu {
 private:
   std::string folder;
   int indexState;
+  int goneState;
   void Set(void);
+  void KeepPosition(int OldCurrent);
+       ///< If the item that was current before Set() is gone, makes the one at
+       ///< its position current.
 public:
   cMenuDupesFolder(const std::string &Folder);
   cMenuDupesFolder *OpenFolder(const std::string &Folder);
@@ -28,8 +33,18 @@ public:
 class cMenuDupesList : public cOsdMenu {
 private:
   std::string fileName;
+  std::string oldFileName; // where the recording was before it replaced another one
+  bool edited;             // the recording at the top is an edited version
+  bool topBusy;            // ... and is being recorded, cut, moved or copied
   int indexState;
+  int handlerState;
+  cStateKey recordingsStateKey;
+  int helpCurrent;         // the item the help keys were set for
   void Set(void);
+  void KeepPosition(int OldCurrent);
+  void SetHelpKeys(void);
+  eOSState Delete(void);
+  eOSState Replace(void);
 public:
   cMenuDupesList(const std::string &FileName);
   virtual eOSState ProcessKey(eKeys Key) override;
@@ -50,6 +65,13 @@ cOsdMenu *DupesMainMenu(void);
 void DupesStartStatus(void);
 void DupesStopStatus(void);
      ///< Start and stop watching the replay of recordings played from a list.
+const char *DupesReplace(const std::string &FileName, const std::string &Duplicate, std::string &NewFileName, bool MainThread);
+     ///< Replaces the recording Duplicate by the one with the given FileName: moves
+     ///< that to the folder and name of Duplicate and deletes Duplicate. Neither
+     ///< may be in use; only when called from the main thread (MainThread), a
+     ///< replay of Duplicate is stopped instead. Stores the new file name in
+     ///< NewFileName (empty if the move failed). Returns NULL on success,
+     ///< otherwise an error message (to be translated with tr()).
 bool DupesReturnPending(void);
      ///< Returns true once after a recording played from a list has ended and
      ///< nothing else is being replayed, so that the list shall be opened again.
