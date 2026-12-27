@@ -1,6 +1,15 @@
 VDR Plugin 'dupes' Revision History
 -----------------------------------
 
-2026-12-27: Version 0.0.1
+2026-12-27: Version 0.1.0
 
-- Initial revision.
+- Index of all recordings, built in a thread of its own whenever the list of
+  recordings has changed; candidates for duplicates by title, short text and
+  description, with part and sequel numbers and production years.
+- Menus: the folders of the recordings with the number of candidates of each
+  recording, the list of duplicates of a recording with score, length, net
+  length, HD/SD, errors per hour, date and path, info and replay. After the
+  replay the list opens again.
+- Deleting (Yellow) and replacing (Blue) duplicates; replacing carries over the
+  watched state. Folders that have become empty close.
+- SVDRP commands DUPES, REPLACE, STAT and BENCH.
