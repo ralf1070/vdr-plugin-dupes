@@ -17,3 +17,21 @@ msgstr ""
 
 msgid "Find duplicates of recordings"
 msgstr "Doppelte Aufnahmen finden"
+
+msgid "Duplicates"
+msgstr "Dubletten"
+
+msgid "Index not ready yet"
+msgstr "Index wird noch aufgebaut"
+
+msgid "Recording not found"
+msgstr "Aufzeichnung nicht gefunden"
+
+msgid "Button$Play"
+msgstr "Wiedergabe"
+
+msgid "No duplicates found"
+msgstr "Keine Dubletten gefunden"
+
+msgid "Recording info"
+msgstr "Aufzeichnung"

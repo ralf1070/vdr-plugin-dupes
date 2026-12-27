@@ -54,7 +54,7 @@ DEFINES += -DPLUGIN_NAME_I18N='"$(PLUGIN)"'
 
 ### The object files (add further files here):
 
-OBJS = $(PLUGIN).o index.o text.o
+OBJS = $(PLUGIN).o index.o menu.o text.o
 
 ### The main target:
 

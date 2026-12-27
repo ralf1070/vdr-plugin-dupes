@@ -7,6 +7,7 @@
 #include "index.h"
 #include "text.h"
 #include <algorithm>
+#include <map>
 #include <math.h>
 #include <set>
 #include <vdr/videodir.h>
@@ -19,6 +20,32 @@
 #define QUIETTIME          10000 // ms without changes to the recordings before the index is rebuilt
 
 cDupesIndexer DupesIndexer;
+
+// --- cDupesEntry -----------------------------------------------------------
+
+int cDupesEntry::Minutes(void) const
+{
+  if (frames <= 0 || framesPerSecond <= 0)
+     return -1;
+  return int(round(frames / framesPerSecond / 60));
+}
+
+int cDupesEntry::NetMinutes(void) const
+{
+  if (edited)
+     return Minutes();
+  cMarks Marks;
+  if (!Marks.Load(fileName.c_str(), framesPerSecond > 0 ? framesPerSecond : DEFAULTFRAMESPERSECOND, pes) || Marks.Count() < 2)
+     return -1;
+  std::vector<int> Positions;
+  for (const cMark *m = Marks.First(); m; m = Marks.Next(m))
+      Positions.push_back(m->Position());
+  std::sort(Positions.begin(), Positions.end());
+  int Frames = 0;
+  for (size_t i = 0; i + 1 < Positions.size(); i += 2)
+      Frames += Positions[i + 1] - Positions[i];
+  return int(round(Frames / (framesPerSecond > 0 ? framesPerSecond : DEFAULTFRAMESPERSECOND) / 60));
+}
 
 // --- cDupesFeatures --------------------------------------------------------
 
@@ -61,12 +88,16 @@ void cDupesIndex::Add(const cRecording *Recording)
   cDupesEntry e;
   e.fileName = Recording->FileName();
   e.folder = *Recording->Folder();
+  e.name = Recording->BaseName();
+  e.start = Recording->Start();
+  e.pes = Recording->IsPesRecording();
   e.edited = Recording->IsEdited();
   e.frames = Recording->NumFrames();
   if (const cRecordingInfo *Info = Recording->Info()) {
      e.title = Info->Title() ? Info->Title() : "";
      e.shortText = Info->ShortText() ? Info->ShortText() : "";
      e.description = Info->Description() ? Info->Description() : "";
+     e.channel = Info->ChannelName() ? Info->ChannelName() : "";
      e.framesPerSecond = Info->FramesPerSecond();
      e.errors = Info->Errors();
      if (Info->FrameHeight())
@@ -171,6 +202,24 @@ void cDupesIndex::Build(void)
       folders[e.folder].push_back(i);
       byFileName[e.fileName] = i;
       }
+  BuildSeriesWords();
+  counts.reset(new std::atomic<int>[n]);
+  bests.reset(new std::atomic<float>[n]);
+  for (int i = 0; i < n; i++) {
+      counts[i] = -1;
+      bests[i] = 0;
+      }
+}
+
+void cDupesIndex::TakeSummaries(const cDupesIndex &Index)
+{
+  for (size_t i = 0; i < entries.size(); i++) {
+      int Old = Index.Find(entries[i].fileName.c_str());
+      if (Old >= 0) {
+         counts[i] = Index.CandidateCount(Old);
+         bests[i] = Index.BestScore(Old);
+         }
+      }
 }
 
 int cDupesIndex::Find(const char *FileName) const
@@ -179,28 +228,33 @@ int cDupesIndex::Find(const char *FileName) const
   return it != byFileName.end() ? it->second : -1;
 }
 
-const std::vector<int> &cDupesIndex::SeriesWords(const std::string &Folder)
+void cDupesIndex::BuildSeriesWords(void)
 {
-  std::unordered_map<std::string, std::vector<int> >::iterator it = seriesWords.find(Folder);
-  if (it != seriesWords.end())
-     return it->second;
-  std::vector<int> &Words = seriesWords[Folder];
-  const std::vector<int> &Members = folders[Folder];
-  if (Members.size() >= SERIESMINSIZE) {
-     std::unordered_map<int, int> Count;
-     for (size_t m = 0; m < Members.size(); m++) {
-         const cDupesEntry &e = entries[Members[m]];
-         for (size_t t = 0; t < e.terms.size(); t++)
-             Count[e.terms[t].first]++;
-         }
-     double Limit = std::max(2.0, Members.size() * SERIESSHARE);
-     for (std::unordered_map<int, int>::iterator c = Count.begin(); c != Count.end(); c++) {
-         if (c->second > Limit)
-            Words.push_back(c->first);
-         }
-     std::sort(Words.begin(), Words.end());
-     }
-  return Words;
+  for (std::unordered_map<std::string, std::vector<int> >::const_iterator f = folders.begin(); f != folders.end(); f++) {
+      const std::vector<int> &Members = f->second;
+      if (Members.size() < SERIESMINSIZE)
+         continue;
+      std::unordered_map<int, int> Count;
+      for (size_t m = 0; m < Members.size(); m++) {
+          const cDupesEntry &e = entries[Members[m]];
+          for (size_t t = 0; t < e.terms.size(); t++)
+              Count[e.terms[t].first]++;
+          }
+      std::vector<int> &Words = seriesWords[f->first];
+      double Limit = std::max(2.0, Members.size() * SERIESSHARE);
+      for (std::unordered_map<int, int>::iterator c = Count.begin(); c != Count.end(); c++) {
+          if (c->second > Limit)
+             Words.push_back(c->first);
+          }
+      std::sort(Words.begin(), Words.end());
+      }
+}
+
+const std::vector<int> &cDupesIndex::SeriesWords(const std::string &Folder) const
+{
+  static const std::vector<int> None;
+  std::unordered_map<std::string, std::vector<int> >::const_iterator it = seriesWords.find(Folder);
+  return it != seriesWords.end() ? it->second : None;
 }
 
 static bool Contains(const std::vector<int> &Sorted, int Id)
@@ -260,7 +314,7 @@ double cDupesIndex::LabelJaccard(const std::vector<int> &a, const std::vector<in
   return All > 0 ? Shared / All : 0.0;
 }
 
-cDupesFeatures cDupesIndex::Features(int a, int b)
+cDupesFeatures cDupesIndex::Features(int a, int b) const
 {
   const cDupesEntry &A = entries[a];
   const cDupesEntry &B = entries[b];
@@ -294,7 +348,7 @@ cDupesFeatures cDupesIndex::Features(int a, int b)
   return f;
 }
 
-void cDupesIndex::Candidates(int Index, int Max, std::vector<cDupesCandidate> &Candidates)
+void cDupesIndex::Candidates(int Index, int Max, std::vector<cDupesCandidate> &Candidates) const
 {
   Candidates.clear();
   const cDupesEntry &e = entries[Index];
@@ -319,6 +373,52 @@ void cDupesIndex::Candidates(int Index, int Max, std::vector<cDupesCandidate> &C
      Candidates.resize(Max);
 }
 
+void cDupesIndex::Summarize(int Index) const
+{
+  std::vector<cDupesCandidate> List;
+  Candidates(Index, entries.size(), List);
+  int n = 0;
+  while (n < int(List.size()) && List[n].score >= SCORETHRESHOLD)
+        n++;
+  bests[Index] = List.empty() ? 0 : List[0].score;
+  counts[Index] = n;
+}
+
+void cDupesIndex::Folder(const std::string &Folder, std::vector<std::pair<std::string, int> > &SubFolders, std::vector<int> &Recordings) const
+{
+  std::string Prefix = Folder.empty() ? "" : Folder + FOLDERDELIMCHAR;
+  std::map<std::string, int> Count;
+  for (size_t i = 0; i < entries.size(); i++) {
+      const cDupesEntry &e = entries[i];
+      if (e.folder == Folder)
+         Recordings.push_back(i);
+      else if (e.folder.compare(0, Prefix.size(), Prefix) == 0) {
+         std::string Rest = e.folder.substr(Prefix.size());
+         Count[Rest.substr(0, Rest.find(FOLDERDELIMCHAR))]++;
+         }
+      }
+  for (std::map<std::string, int>::iterator c = Count.begin(); c != Count.end(); c++)
+      SubFolders.push_back(*c);
+  std::sort(SubFolders.begin(), SubFolders.end(), [](const std::pair<std::string, int> &a, const std::pair<std::string, int> &b) { return strcoll(a.first.c_str(), b.first.c_str()) < 0; });
+  std::sort(Recordings.begin(), Recordings.end(), [this](int a, int b) {
+    int c = strcoll(entries[a].name.c_str(), entries[b].name.c_str());
+    return c ? c < 0 : entries[a].start < entries[b].start;
+    });
+}
+
+void cDupesIndex::Benchmark(int Max, int &Recordings, int &Pairs, int &Ms) const
+{
+  cTimeMs Time;
+  Recordings = std::min(Max, Count());
+  Pairs = 0;
+  std::vector<cDupesCandidate> List;
+  for (int i = 0; i < Recordings; i++) {
+      Candidates(i, 1000000, List);
+      Pairs += List.size();
+      }
+  Ms = Time.Elapsed();
+}
+
 void cDupesIndex::Significant(int Index, int Max, std::vector<std::string> &Words) const
 {
   const cDupesEntry &e = entries[Index];
@@ -329,16 +429,15 @@ void cDupesIndex::Significant(int Index, int Max, std::vector<std::string> &Word
 // --- cDupesIndexer ---------------------------------------------------------
 
 cDupesIndexer::cDupesIndexer(void)
-:cThread("dupes indexer")
+:cThread("dupes indexer", true)
 {
-  index = NULL;
   buildTime = 0;
+  state = 0;
 }
 
 cDupesIndexer::~cDupesIndexer()
 {
   Stop();
-  delete index;
 }
 
 void cDupesIndexer::Stop(void)
@@ -348,17 +447,10 @@ void cDupesIndexer::Stop(void)
   Cancel(5);
 }
 
-cDupesIndex *cDupesIndexer::Lock(void)
+std::shared_ptr<cDupesIndex> cDupesIndexer::Index(void)
 {
-  mutex.Lock();
-  if (!index)
-     mutex.Unlock();
+  cMutexLock MutexLock(&mutex);
   return index;
-}
-
-void cDupesIndexer::Unlock(void)
-{
-  mutex.Unlock();
 }
 
 void cDupesIndexer::Action(void)
@@ -375,20 +467,37 @@ void cDupesIndexer::Action(void)
         if (Pending && Quiet.TimedOut()) {
            Pending = false;
            cTimeMs Time;
-           cDupesIndex *Index = new cDupesIndex;
+           std::shared_ptr<cDupesIndex> NewIndex(new cDupesIndex);
            {
              LOCK_RECORDINGS_READ;
              for (const cRecording *Recording = Recordings->First(); Recording; Recording = Recordings->Next(Recording))
-                 Index->Add(Recording);
+                 NewIndex->Add(Recording);
            }
-           Index->Build();
+           NewIndex->Build();
+           if (std::shared_ptr<cDupesIndex> OldIndex = Index())
+              NewIndex->TakeSummaries(*OldIndex);
            {
              cMutexLock MutexLock(&mutex);
-             delete index;
-             index = Index;
-             buildTime = Time.Elapsed();
+             index = NewIndex;
            }
-           isyslog("dupes: indexed %d recordings with %d words in %d ms", Index->Count(), Index->Words(), buildTime);
+           buildTime = Time.Elapsed();
+           state++;
+           isyslog("dupes: indexed %d recordings with %d words in %d ms", NewIndex->Count(), NewIndex->Words(), int(buildTime));
+           // count the candidates of each recording, unless the recordings change again:
+           Time.Set();
+           int n = NewIndex->Count();
+           int i = 0;
+           for (; i < n && Running(); i++) {
+               NewIndex->Summarize(i);
+               if (i % 500 == 499 && cRecordings::GetRecordingsRead(StateKey, 10)) {
+                  StateKey.Remove();
+                  Pending = true;
+                  Quiet.Set(QUIETTIME);
+                  break;
+                  }
+               }
+           state++;
+           isyslog("dupes: counted the candidates of %d of %d recordings in %d ms", i, n, int(Time.Elapsed()));
            }
         wait.Wait(1000);
         }

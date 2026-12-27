@@ -9,6 +9,8 @@
 
 #include <vdr/recording.h>
 #include <vdr/thread.h>
+#include <atomic>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -19,6 +21,10 @@ class cDupesEntry {
 public:
   std::string fileName;    // full path of the recording's directory
   std::string folder;      // as in cRecording::Folder()
+  std::string name;        // as in cRecording::BaseName()
+  std::string channel;
+  time_t start;
+  bool pes;                // a PES recording (affects reading the marks)
   std::string title;
   std::string shortText;
   std::string description; // only until the index is built
@@ -36,7 +42,14 @@ public:
   std::vector<int> titleLabelWords;             // sorted; the same from the title alone
   std::vector<std::pair<int, float> > vector;   // TF-IDF, sorted by word
   std::vector<std::pair<int, float> > ranked;   // the same, by weight (descending, stable)
-  cDupesEntry(void) { edited = false; framesPerSecond = 0; frames = errors = hd = -1; year = part = sequel = 0; }
+  cDupesEntry(void) { start = 0; pes = edited = false; framesPerSecond = 0; frames = errors = hd = -1; year = part = sequel = 0; }
+  int Minutes(void) const;
+       ///< Returns the length in minutes, or -1 if unknown.
+  int NetMinutes(void) const;
+       ///< Returns the length of what is kept in minutes: the length of an edited
+       ///< recording, or the sum of the parts between its editing marks.
+       ///< Returns -1 if there are no marks. Reads the marks, so use it only for
+       ///< recordings that are shown.
   };
 
 class cDupesFeatures {
@@ -72,9 +85,12 @@ private:
   std::unordered_map<std::string, std::vector<int> > folders;
   std::unordered_map<std::string, std::vector<int> > seriesWords;
   std::unordered_map<std::string, int> byFileName;
+  std::unique_ptr<std::atomic<int>[]> counts;   // see CandidateCount()
+  std::unique_ptr<std::atomic<float>[]> bests;  // see BestScore()
   int maxDf;
   int WordId(const std::string &Word);
-  const std::vector<int> &SeriesWords(const std::string &Folder);
+  void BuildSeriesWords(void);
+  const std::vector<int> &SeriesWords(const std::string &Folder) const;
   void Label(const std::vector<int> &Words, const std::vector<int> &Common, std::vector<int> &Label) const;
   double LabelJaccard(const std::vector<int> &a, const std::vector<int> &b) const;
 public:
@@ -86,13 +102,31 @@ public:
        ///< Builds the index after all recordings have been added. Takes a while,
        ///< and doesn't need any lock.
   int Count(void) const { return entries.size(); }
+  void Summarize(int Index) const;
+       ///< Counts the candidates of the recording at Index that reach SCORETHRESHOLD.
+       ///< May run while other threads use the index.
+  void TakeSummaries(const cDupesIndex &Index);
+       ///< Takes the counts of the recordings that are also in the given Index, so
+       ///< that they are shown until they are counted again.
+  int CandidateCount(int Index) const { return counts[Index]; }
+       ///< Returns how many candidates of the recording at Index reach
+       ///< SCORETHRESHOLD, or -1 if they haven't been counted yet.
+  double BestScore(int Index) const { return bests[Index]; }
+       ///< Returns the best score of a candidate of the recording at Index.
+  void Folder(const std::string &Folder, std::vector<std::pair<std::string, int> > &SubFolders, std::vector<int> &Recordings) const;
+       ///< Stores the sub-folders of Folder ("" for the top level) with the number
+       ///< of recordings below each, sorted by name, and the recordings directly in
+       ///< Folder, sorted by name and start time.
+  void Benchmark(int Max, int &Recordings, int &Pairs, int &Ms) const;
+       ///< Computes the candidates of the first Max recordings and reports how
+       ///< many pairs that took and how long.
   int Words(void) const { return words.size(); }
   const cDupesEntry &Entry(int Index) const { return entries[Index]; }
   int Find(const char *FileName) const;
        ///< Returns the index of the recording with the given FileName, or -1.
-  cDupesFeatures Features(int a, int b);
+  cDupesFeatures Features(int a, int b) const;
        ///< Returns what is known about the recordings a and b as a pair.
-  void Candidates(int Index, int Max, std::vector<cDupesCandidate> &Candidates);
+  void Candidates(int Index, int Max, std::vector<cDupesCandidate> &Candidates) const;
        ///< Stores the Max best candidates for duplicates of the recording at
        ///< Index in Candidates, best first.
   void Significant(int Index, int Max, std::vector<std::string> &Words) const;
@@ -101,21 +135,25 @@ public:
 
 class cDupesIndexer : public cThread {
 private:
-  cMutex mutex;
+  cMutex mutex;            // only for swapping the index
   cCondWait wait;
-  cDupesIndex *index;
-  int buildTime;           // ms
+  std::shared_ptr<cDupesIndex> index;
+  std::atomic<int> buildTime; // ms
+  std::atomic<int> state;  // changes whenever the index or its counts change
 protected:
   virtual void Action(void) override;
 public:
   cDupesIndexer(void);
   virtual ~cDupesIndexer() override;
   void Stop(void);
-  cDupesIndex *Lock(void);
-       ///< Locks the current index and returns it, or NULL if there is none yet.
-       ///< Every call that returns an index must be followed by Unlock().
-  void Unlock(void);
+  std::shared_ptr<cDupesIndex> Index(void);
+       ///< Returns the current index, or an empty pointer if there is none yet.
+       ///< The index doesn't change while it is held; a newer one may replace it
+       ///< as the current index in the meantime.
   int BuildTime(void) const { return buildTime; }
+  int State(void) const { return state; }
+       ///< Returns a number that changes whenever the index or the counts of its
+       ///< candidates change, so that menus know when to refresh.
   };
 
 extern cDupesIndexer DupesIndexer;

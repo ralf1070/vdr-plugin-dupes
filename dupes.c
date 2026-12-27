@@ -5,11 +5,14 @@
  */
 
 #include <vdr/plugin.h>
+#include <vdr/remote.h>
 #include <vdr/videodir.h>
 #include "index.h"
+#include "menu.h"
 
 static const char *VERSION        = "0.0.1";
 static const char *DESCRIPTION    = trNOOP("Find duplicates of recordings");
+static const char *MAINMENUENTRY  = trNOOP("Duplicates");
 
 class cPluginDupes : public cPlugin {
 private:
@@ -22,6 +25,9 @@ public:
   virtual const char *Description(void) override { return tr(DESCRIPTION); }
   virtual bool Start(void) override;
   virtual void Stop(void) override;
+  virtual void MainThreadHook(void) override;
+  virtual const char *MainMenuEntry(void) override { return tr(MAINMENUENTRY); }
+  virtual cOsdObject *MainMenuAction(void) override { return DupesMainMenu(); }
   virtual const char **SVDRPHelpPages(void) override;
   virtual cString SVDRPCommand(const char *Command, const char *Option, int &ReplyCode) override;
   };
@@ -37,12 +43,20 @@ cPluginDupes::~cPluginDupes()
 bool cPluginDupes::Start(void)
 {
   DupesIndexer.Start();
+  DupesStartStatus();
   return true;
 }
 
 void cPluginDupes::Stop(void)
 {
+  DupesStopStatus();
   DupesIndexer.Stop();
+}
+
+void cPluginDupes::MainThreadHook(void)
+{
+  if (DupesReturnPending())
+     cRemote::CallPlugin("dupes");
 }
 
 cString cPluginDupes::RelativePath(const std::string &FileName)
@@ -79,14 +93,13 @@ cString cPluginDupes::ListCandidates(const char *Option, int &ReplyCode)
      ReplyCode = 501;
      return "Recording not found";
      }
-  cDupesIndex *Index = DupesIndexer.Lock();
+  std::shared_ptr<cDupesIndex> Index = DupesIndexer.Index();
   if (!Index) {
      ReplyCode = 451;
      return "Index not ready yet";
      }
   int i = Index->Find(FileName);
   if (i < 0) {
-     DupesIndexer.Unlock();
      ReplyCode = 550;
      return cString::sprintf("Recording \"%s\" not in the index", *FileName);
      }
@@ -98,7 +111,6 @@ cString cPluginDupes::ListCandidates(const char *Option, int &ReplyCode)
       cString Label = Candidate.features.label >= 0 ? cString::sprintf("%.3f", Candidate.features.label) : cString("-");
       Reply = cString::sprintf("%s%s%.3f %.3f %s %s", *Reply, c ? "\n" : "", Candidate.score, Candidate.features.cosine, *Label, *RelativePath(Index->Entry(Candidate.index).fileName));
       }
-  DupesIndexer.Unlock();
   return *Reply ? Reply : cString("No candidates");
 }
 
@@ -113,6 +125,9 @@ const char **cPluginDupes::SVDRPHelpPages(void)
     "    one has none) and the path of the candidate.",
     "STAT\n"
     "    Show the size of the index and how long it took to build.",
+    "BENCH [ <max> ]\n"
+    "    Compute the candidates of the first <max> recordings (default 1000)\n"
+    "    and show how long that took.",
     NULL
     };
   return HelpPages;
@@ -122,15 +137,17 @@ cString cPluginDupes::SVDRPCommand(const char *Command, const char *Option, int 
 {
   if (strcasecmp(Command, "DUPES") == 0)
      return ListCandidates(Option, ReplyCode);
-  if (strcasecmp(Command, "STAT") == 0) {
-     cDupesIndex *Index = DupesIndexer.Lock();
+  if (strcasecmp(Command, "BENCH") == 0 || strcasecmp(Command, "STAT") == 0) {
+     std::shared_ptr<cDupesIndex> Index = DupesIndexer.Index();
      if (!Index) {
         ReplyCode = 451;
         return "Index not ready yet";
         }
-     cString Reply = cString::sprintf("%d recordings, %d words, built in %d ms", Index->Count(), Index->Words(), DupesIndexer.BuildTime());
-     DupesIndexer.Unlock();
-     return Reply;
+     if (strcasecmp(Command, "STAT") == 0)
+        return cString::sprintf("%d recordings, %d words, built in %d ms", Index->Count(), Index->Words(), DupesIndexer.BuildTime());
+     int Recordings, Pairs, Ms;
+     Index->Benchmark(Option && *Option ? atoi(Option) : 1000, Recordings, Pairs, Ms);
+     return cString::sprintf("%d recordings, %d pairs, %d ms", Recordings, Pairs, Ms);
      }
   return NULL;
 }
