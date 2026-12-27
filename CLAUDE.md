@@ -1,0 +1,117 @@
+# dupes — notes for Claude
+
+A VDR plugin that lists the probable duplicates of one recording, rates the
+versions and lets the user delete or replace them. Written for a client on a
+Raspberry Pi, with the recordings on a server and shared via NFS.
+
+## Files
+
+| File | What |
+|---|---|
+| `dupes.c` | plugin class, SVDRP (`DUPES`, `REPLACE`, `STAT`, `BENCH`), `MainThreadHook()` |
+| `index.c/.h` | `cDupesIndex` (entries, words, features, score), `cDupesIndexer` (thread) |
+| `text.c/.h` | normalization, words, part/sequel numbers, production year |
+| `menu.c/.h` | folder menu, list of duplicates, info, delete/replace, return after replay |
+| `tools/prototype.py` | the Python prototype the comparison was developed with — the reference |
+| `tools/*` | data, rig and test scripts (see *Testing*) |
+
+## How it works
+
+- **Index**: `cDupesIndexer` rebuilds it when the recordings list has been
+  quiet for 10 s. `Add()` copies the texts under `LOCK_RECORDINGS_READ`;
+  `Build()` runs without any lock. TF-IDF over title (x3), short text (x2),
+  description (x1); words in more than 3 % of all recordings are ignored;
+  words in more than 15 % of a folder's recordings (folders with >= 5) are
+  the series' words and don't count when comparing.
+- **Candidates**: the 12 rarest words of a recording; every recording that
+  has one of them is compared. **Features** (`cDupesFeatures`): cosine,
+  label (name of film/episode, words in title/short text of <= 300
+  recordings, IDF-weighted Jaccard), title contained in the other (subtitle),
+  title Jaccard, sequel number, part number, production year. `HandScore()`
+  combines them — the numbers there are hand-tuned against real data; keep
+  features and combination apart, the combination is meant to be learned.
+- **Counts** for the folder view: computed in the indexer thread after each
+  build (Pi: ~66 s for ~14 000 recordings), taken over from the previous
+  index meanwhile.
+- **Threads**: the index never changes once built (`Candidates()` and
+  `Features()` are `const`; series words are precomputed). It is handed out
+  as `std::shared_ptr` (`DupesIndexer.Index()`); the mutex only guards the
+  pointer swap. Counts are atomics. Never hold a lock while computing in
+  the low-priority thread — that blocked the OSD once (priority inversion).
+- **Menus**: list rows carry the file name; `Gone` remembers recordings
+  deleted or moved by the plugin until the index catches up; folders that
+  become empty close themselves; the cursor keeps its position when its
+  item vanishes. After a replay started from a list ends, `cStatus::Replaying`
+  + `MainThreadHook()` + `cRemote::CallPlugin("dupes")` reopen that list.
+- **Keys in the list** follow VDR's Recordings menu: Red play, Yellow
+  delete, Blue replace (only if both are edited versions), Ok info. Green is
+  reserved for "duplicate yes/no".
+
+## Conventions
+
+- Code style of Klaus Schmidinger (indentation, braces, naming, `NULL`,
+  `override`, `///<` docs below declarations). Exception on purpose: STL
+  containers inside the index.
+- Comments only for a non-obvious contract or a lasting "why"; never narrate
+  a change.
+- Every `tr()` string must be in `po/de_DE.po` (UTF-8): `tr()` in a plugin
+  has no fallback to VDR's own translations. Take the wording from VDR's
+  `po/de_DE.po` where VDR has the same text.
+- SVDRP: success uses the default reply code 900; errors use the codes of
+  `svdrp.c` (451, 501, 550, 554).
+- Commits: English, `Area: what`, body describes behaviour. Branch `main`.
+- Edit files with the Edit tool, not with sed/python replacements.
+
+## Pitfalls found so far
+
+- Menus also contain plain `cOsdItem`s ("Index not ready yet", the spacer
+  line): always `dynamic_cast<cDupesItem *>`. A C-style cast crashed VDR
+  (2026-12-27).
+- VDR 2.8: `cControl::Control(cMutexLock &)`; `cMenuRecording` is not
+  exported, `TimerStillRecording()` is static — the plugin refuses to touch
+  recordings that are in use instead.
+- Stopping a replay (`cControl::Shutdown()`) only from the main thread;
+  SVDRP runs in its own thread, so `REPLACE` refuses replayed recordings.
+- `cRecording::IsInUse()` of a patched VDR (`2.8.4-rm5`+) also reports cuts
+  on the server (`ruRemote` with `ruSrc`/`ruDst`).
+- Recording paths: `FileName()` is the full path; `Name()`/`Folder()` use
+  `~` (`FOLDERDELIMCHAR`); `ChangeName()` takes the `Name()` form.
+- Some recording names are not valid UTF-8; macOS can't unpack them.
+
+## Testing
+
+No OSD in the rig; menus are driven with `svdrpsend HITK`, the plugin opened
+with a key macro (`User1 @dupes` in `keymacros.conf`).
+
+1. **Image** `vdrcuttest`: put a VDR source tree (e.g. `git archive` of the
+   vdr repo's `integration/2.8.4`) into `tools/rig/src`, then
+   `docker build -t vdrcuttest tools/rig`. `dummydev` is an output device
+   that swallows everything.
+2. **Data**: `tools/fetch-data.sh HOST /srv/vdr/video DATADIR` (read only;
+   keep DATADIR outside the repo — it is a private recordings list), then
+   `tools/make-volume.sh DATADIR` builds the volume `dupesvideo`.
+3. **Comparison with the prototype**: list paths (relative to the video
+   directory) in a file; `python3 -I tools/emit.py DATADIR PATHS > py.txt`;
+   run `tools/rig.sh` in the container (mounts: `dupesvideo:/video`, repo at
+   `/p`, the paths at `/paths.txt`) `> plugin.txt`;
+   `tools/compare.py py.txt plugin.txt`. Last result: 423 of 434 identical,
+   the others differ only below a score of 0.15.
+4. **Scripts** (run in the container like `rig.sh`): `bench.sh` (timing),
+   `menutest.sh` (folders, list, info, play, return), `returntest.sh`
+   (list reopens after replay), `replacetest.sh` (replace on a copy of the
+   volume — never on the volume itself), `crash.sh` (under gdb with
+   `catch throw`; installs gdb).
+5. **Analysis** of the scoring: `evaluate.py`, `gray.py`, `neu.py`;
+   `learn.py` learns the weights of the features (automatic labels from the
+   archive structure proved too noisy — it needs decisions of the user).
+
+Timings on a Raspberry Pi 4: index 2.1 s, counts 66 s, a list in well under a
+second.
+
+## Open
+
+- Green: "duplicate yes/no", stored (SQLite planned) with the features of
+  the pair — the data for learning the weights.
+- Entry from VDR's "Edit recording" menu: needs a patch on the VDR core.
+- Error counts of old recordings (VDR 2.4.6 didn't count them): regenerate
+  their index on the server on demand.
