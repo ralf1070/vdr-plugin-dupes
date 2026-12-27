@@ -1,0 +1,7 @@
+*.o
+*.so
+.dependencies
+po/*.mo
+po/*.pot
+__pycache__/
+CLAUDE.local.md

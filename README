@@ -1,0 +1,39 @@
+This is a "plugin" for the Video Disk Recorder (VDR).
+
+Written by:                  Ralf Müller <ralf@woIchArbeite.de>
+
+Project's homepage:          none yet
+
+Latest version available at: none yet
+
+This program is free software; you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 2 of the License, or
+(at your option) any later version.
+See the file COPYING for more information.
+
+Description:
+------------
+Search timers record films and episodes again that are already in the
+archive - on purpose, since new episodes and better versions come along,
+but with many duplicates. For a given recording, this plugin lists the
+recordings that are probably the same film or episode, best first, so
+that one can decide which version to keep.
+
+Recordings are compared by their title, short text and description as
+stored in their 'info' file. Words are weighted by how rare they are
+(TF-IDF), so that names of characters, places and plot words count most.
+Words that occur in many recordings of the same folder (the characters
+and places of a series) are left out. The names of a film or an episode
+are compared on their own, and numbers of parts ("(2)"), sequels
+("Ice Age 4") and production years tell apart what the texts don't.
+
+The index is built in a thread of its own whenever the list of
+recordings has changed, from what VDR already holds in memory.
+
+SVDRP commands:
+---------------
+  DUPES <recording> [ <max> ]   list the candidates for duplicates
+  STAT                          size of the index and time to build it
+
+tools/prototype.py is the prototype the comparison was developed with.

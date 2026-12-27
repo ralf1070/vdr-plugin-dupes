@@ -1,0 +1,19 @@
+# VDR plugin language source file.
+# Copyright (C) 2026 Ralf Müller
+# This file is distributed under the same license as the vdr-dupes package.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: vdr-dupes 0.0.1\n"
+"Report-Msgid-Bugs-To: <see README>\n"
+"POT-Creation-Date: 2026-12-27 16:00+0100\n"
+"PO-Revision-Date: 2026-12-27 16:00+0100\n"
+"Last-Translator: Ralf Müller <ralf@woIchArbeite.de>\n"
+"Language-Team: German <vdr@linuxtv.org>\n"
+"Language: de\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "Find duplicates of recordings"
+msgstr "Doppelte Aufnahmen finden"

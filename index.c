@@ -1,0 +1,395 @@
+/*
+ * index.c: The index of all recordings and the comparison of two of them
+ *
+ * See the README file for copyright information and how to reach the author.
+ */
+
+#include "index.h"
+#include "text.h"
+#include <algorithm>
+#include <math.h>
+#include <set>
+#include <vdr/videodir.h>
+
+#define SIGNIFICANTWORDS   12    // the rarest words of a recording used to find candidates
+#define MAXDFSHARE         0.03  // words in more recordings than this share are ignored
+#define LABELMAXDF         300   // title/short text words in more recordings are metadata
+#define SERIESMINSIZE      5     // folders with fewer recordings have no series words
+#define SERIESSHARE        0.15  // words in more than this share of a folder belong to the series
+#define QUIETTIME          10000 // ms without changes to the recordings before the index is rebuilt
+
+cDupesIndexer DupesIndexer;
+
+// --- cDupesFeatures --------------------------------------------------------
+
+double cDupesFeatures::HandScore(void) const
+{
+  double Score = cosine;
+  if (label >= 0)
+     Score = (0.75 * cosine + 0.25 * label) * (0.3 + 0.7 * label);
+  if (titles && title < 0.2 && cosine < 0.5)
+     Score *= 0.6;
+  if (sequel)
+     Score *= 0.3;
+  if (part)
+     Score *= 0.3;
+  if (yearDiff && cosine < 0.7)
+     Score *= 0.3;
+  return Score;
+}
+
+// --- cDupesIndex -----------------------------------------------------------
+
+cDupesIndex::cDupesIndex(void)
+{
+  maxDf = 0;
+}
+
+int cDupesIndex::WordId(const std::string &Word)
+{
+  std::unordered_map<std::string, int>::iterator it = wordIds.find(Word);
+  if (it != wordIds.end())
+     return it->second;
+  int Id = words.size();
+  wordIds[Word] = Id;
+  words.push_back(Word);
+  return Id;
+}
+
+void cDupesIndex::Add(const cRecording *Recording)
+{
+  cDupesEntry e;
+  e.fileName = Recording->FileName();
+  e.folder = *Recording->Folder();
+  e.edited = Recording->IsEdited();
+  e.frames = Recording->NumFrames();
+  if (const cRecordingInfo *Info = Recording->Info()) {
+     e.title = Info->Title() ? Info->Title() : "";
+     e.shortText = Info->ShortText() ? Info->ShortText() : "";
+     e.description = Info->Description() ? Info->Description() : "";
+     e.framesPerSecond = Info->FramesPerSecond();
+     e.errors = Info->Errors();
+     if (Info->FrameHeight())
+        e.hd = Info->FrameHeight() >= 720;
+     else if (const cComponents *Components = Info->Components()) {
+        for (int i = 0; i < Components->NumComponents(); i++) {
+            const tComponent *c = Components->Component(i);
+            if (c->stream == 1 || c->stream == 5) {
+               e.hd = c->stream == 1 ? c->type >= 0x09 : c->type >= 0x0B;
+               break;
+               }
+            }
+        }
+     }
+  entries.push_back(e);
+}
+
+static void SortedUnique(std::vector<int> &v)
+{
+  std::sort(v.begin(), v.end());
+  v.erase(std::unique(v.begin(), v.end()), v.end());
+}
+
+void cDupesIndex::Build(void)
+{
+  // the words of each recording:
+  for (size_t i = 0; i < entries.size(); i++) {
+      cDupesEntry &e = entries[i];
+      size_t p = e.description.find("\nSchnitte: ");
+      if (p != std::string::npos)
+         e.description.erase(p);
+      e.year = ProductionYear(e.shortText.c_str());
+      e.part = PartNumber((e.shortText + " " + e.title).c_str());
+      e.sequel = SequelNumber(e.title.c_str());
+      std::unordered_map<int, size_t> Position;
+      const struct { const std::string *text; int weight; } Texts[] = {
+        { &e.title, 3 },
+        { &e.shortText, 2 },
+        { &e.description, 1 },
+        };
+      for (int t = 0; t < 3; t++) {
+          std::vector<std::string> Words;
+          SplitWords(Texts[t].text->c_str(), Words);
+          for (size_t w = 0; w < Words.size(); w++) {
+              const std::string &Word = Words[w];
+              if (t == 0 && IsLabelWord(Word))
+                 e.titleLabelWords.push_back(WordId(Word));
+              if (t <= 1 && IsLabelWord(Word))
+                 e.labelWords.push_back(WordId(Word));
+              if (!IsWord(Word))
+                 continue;
+              int Id = WordId(Word);
+              if (t == 0)
+                 e.titleWords.push_back(Id);
+              std::unordered_map<int, size_t>::iterator it = Position.find(Id);
+              if (it == Position.end()) {
+                 Position[Id] = e.terms.size();
+                 e.terms.push_back(std::make_pair(Id, float(Texts[t].weight)));
+                 }
+              else
+                 e.terms[it->second].second += Texts[t].weight;
+              }
+          }
+      SortedUnique(e.titleWords);
+      SortedUnique(e.labelWords);
+      SortedUnique(e.titleLabelWords);
+      std::string().swap(e.description);
+      }
+  // how common each word is:
+  df.assign(words.size(), 0);
+  labelDf.assign(words.size(), 0);
+  for (size_t i = 0; i < entries.size(); i++) {
+      const cDupesEntry &e = entries[i];
+      for (size_t t = 0; t < e.terms.size(); t++)
+          df[e.terms[t].first]++;
+      for (size_t t = 0; t < e.labelWords.size(); t++)
+          labelDf[e.labelWords[t]]++;
+      }
+  int n = entries.size();
+  maxDf = std::max(2, int(n * MAXDFSHARE));
+  // the weighted words of each recording:
+  postings.assign(words.size(), std::vector<int>());
+  for (size_t i = 0; i < entries.size(); i++) {
+      cDupesEntry &e = entries[i];
+      double Norm = 0;
+      for (size_t t = 0; t < e.terms.size(); t++) {
+          int Id = e.terms[t].first;
+          if (df[Id] <= maxDf) {
+             double v = e.terms[t].second * log(double(n) / df[Id]);
+             e.ranked.push_back(std::make_pair(Id, v));
+             Norm += v * v;
+             }
+          }
+      Norm = Norm > 0 ? sqrt(Norm) : 1.0;
+      for (size_t t = 0; t < e.ranked.size(); t++) {
+          e.ranked[t].second /= Norm;
+          postings[e.ranked[t].first].push_back(i);
+          }
+      e.vector = e.ranked;
+      std::sort(e.vector.begin(), e.vector.end());
+      std::stable_sort(e.ranked.begin(), e.ranked.end(), [](const std::pair<int, float> &a, const std::pair<int, float> &b) { return a.second > b.second; });
+      folders[e.folder].push_back(i);
+      byFileName[e.fileName] = i;
+      }
+}
+
+int cDupesIndex::Find(const char *FileName) const
+{
+  std::unordered_map<std::string, int>::const_iterator it = byFileName.find(FileName);
+  return it != byFileName.end() ? it->second : -1;
+}
+
+const std::vector<int> &cDupesIndex::SeriesWords(const std::string &Folder)
+{
+  std::unordered_map<std::string, std::vector<int> >::iterator it = seriesWords.find(Folder);
+  if (it != seriesWords.end())
+     return it->second;
+  std::vector<int> &Words = seriesWords[Folder];
+  const std::vector<int> &Members = folders[Folder];
+  if (Members.size() >= SERIESMINSIZE) {
+     std::unordered_map<int, int> Count;
+     for (size_t m = 0; m < Members.size(); m++) {
+         const cDupesEntry &e = entries[Members[m]];
+         for (size_t t = 0; t < e.terms.size(); t++)
+             Count[e.terms[t].first]++;
+         }
+     double Limit = std::max(2.0, Members.size() * SERIESSHARE);
+     for (std::unordered_map<int, int>::iterator c = Count.begin(); c != Count.end(); c++) {
+         if (c->second > Limit)
+            Words.push_back(c->first);
+         }
+     std::sort(Words.begin(), Words.end());
+     }
+  return Words;
+}
+
+static bool Contains(const std::vector<int> &Sorted, int Id)
+{
+  return std::binary_search(Sorted.begin(), Sorted.end(), Id);
+}
+
+static double Cosine(const std::vector<std::pair<int, float> > &a, const std::vector<std::pair<int, float> > &b, const std::vector<int> &Ignore)
+{
+  double Dot = 0, NormA = 0, NormB = 0;
+  size_t j = 0;
+  for (size_t i = 0; i < a.size(); i++) {
+      if (Contains(Ignore, a[i].first))
+         continue;
+      NormA += double(a[i].second) * a[i].second;
+      while (j < b.size() && b[j].first < a[i].first)
+            j++;
+      if (j < b.size() && b[j].first == a[i].first)
+         Dot += double(a[i].second) * b[j].second;
+      }
+  for (size_t i = 0; i < b.size(); i++) {
+      if (!Contains(Ignore, b[i].first))
+         NormB += double(b[i].second) * b[i].second;
+      }
+  return NormA > 0 && NormB > 0 ? Dot / (sqrt(NormA) * sqrt(NormB)) : 0.0;
+}
+
+static double Jaccard(const std::vector<int> &a, const std::vector<int> &b)
+{
+  if (a.empty() || b.empty())
+     return 0.0;
+  std::vector<int> Common;
+  std::set_intersection(a.begin(), a.end(), b.begin(), b.end(), std::back_inserter(Common));
+  return double(Common.size()) / (a.size() + b.size() - Common.size());
+}
+
+void cDupesIndex::Label(const std::vector<int> &Words, const std::vector<int> &Common, std::vector<int> &Label) const
+{
+  for (size_t i = 0; i < Words.size(); i++) {
+      if (labelDf[Words[i]] <= LABELMAXDF && !Contains(Common, Words[i]))
+         Label.push_back(Words[i]);
+      }
+}
+
+double cDupesIndex::LabelJaccard(const std::vector<int> &a, const std::vector<int> &b) const
+{
+  double n = entries.size();
+  double Shared = 0, All = 0;
+  std::vector<int> Union;
+  std::set_union(a.begin(), a.end(), b.begin(), b.end(), std::back_inserter(Union));
+  for (size_t i = 0; i < Union.size(); i++) {
+      double w = log(n / labelDf[Union[i]]);
+      All += w;
+      if (Contains(a, Union[i]) && Contains(b, Union[i]))
+         Shared += w;
+      }
+  return All > 0 ? Shared / All : 0.0;
+}
+
+cDupesFeatures cDupesIndex::Features(int a, int b)
+{
+  const cDupesEntry &A = entries[a];
+  const cDupesEntry &B = entries[b];
+  std::vector<int> Common;
+  const std::vector<int> &SeriesA = SeriesWords(A.folder);
+  const std::vector<int> &SeriesB = SeriesWords(B.folder);
+  std::set_union(SeriesA.begin(), SeriesA.end(), SeriesB.begin(), SeriesB.end(), std::back_inserter(Common));
+  cDupesFeatures f;
+  f.cosine = Cosine(A.vector, B.vector, Common);
+  std::vector<int> LabelA, LabelB;
+  Label(A.labelWords, Common, LabelA);
+  Label(B.labelWords, Common, LabelB);
+  f.label = !LabelA.empty() && !LabelB.empty() ? LabelJaccard(LabelA, LabelB) : -1;
+  std::vector<int> NameA, NameB;
+  Label(A.titleLabelWords, Common, NameA);
+  Label(B.titleLabelWords, Common, NameB);
+  f.contained = false;
+  if (!NameA.empty() && !NameB.empty()) {
+     double Name = LabelJaccard(NameA, NameB);
+     f.contained = std::includes(NameA.begin(), NameA.end(), NameB.begin(), NameB.end()) || std::includes(NameB.begin(), NameB.end(), NameA.begin(), NameA.end());
+     if (f.contained)
+        Name = std::max(Name, 0.8); // with or without a subtitle
+     f.label = std::max(std::max(f.label, 0.0), Name);
+     }
+  f.title = Jaccard(A.titleWords, B.titleWords);
+  f.titles = !A.titleWords.empty() && !B.titleWords.empty();
+  f.sequel = A.sequel != B.sequel;
+  f.part = A.part && B.part && A.part != B.part;
+  f.yearKnown = A.year && B.year;
+  f.yearDiff = f.yearKnown && abs(A.year - B.year) > 1;
+  return f;
+}
+
+void cDupesIndex::Candidates(int Index, int Max, std::vector<cDupesCandidate> &Candidates)
+{
+  Candidates.clear();
+  const cDupesEntry &e = entries[Index];
+  std::vector<int> Shared;
+  std::set<int> Seen;
+  for (size_t t = 0; t < e.ranked.size() && t < SIGNIFICANTWORDS; t++) {
+      const std::vector<int> &Posting = postings[e.ranked[t].first];
+      for (size_t p = 0; p < Posting.size(); p++) {
+          if (Posting[p] != Index && Seen.insert(Posting[p]).second)
+             Shared.push_back(Posting[p]);
+          }
+      }
+  for (size_t i = 0; i < Shared.size(); i++) {
+      cDupesCandidate c;
+      c.index = Shared[i];
+      c.features = Features(Index, Shared[i]);
+      c.score = c.features.HandScore();
+      Candidates.push_back(c);
+      }
+  std::stable_sort(Candidates.begin(), Candidates.end(), [](const cDupesCandidate &a, const cDupesCandidate &b) { return a.score > b.score; });
+  if (int(Candidates.size()) > Max)
+     Candidates.resize(Max);
+}
+
+void cDupesIndex::Significant(int Index, int Max, std::vector<std::string> &Words) const
+{
+  const cDupesEntry &e = entries[Index];
+  for (size_t t = 0; t < e.ranked.size() && int(t) < Max; t++)
+      Words.push_back(words[e.ranked[t].first]);
+}
+
+// --- cDupesIndexer ---------------------------------------------------------
+
+cDupesIndexer::cDupesIndexer(void)
+:cThread("dupes indexer")
+{
+  index = NULL;
+  buildTime = 0;
+}
+
+cDupesIndexer::~cDupesIndexer()
+{
+  Stop();
+  delete index;
+}
+
+void cDupesIndexer::Stop(void)
+{
+  Cancel(-1);
+  wait.Signal();
+  Cancel(5);
+}
+
+cDupesIndex *cDupesIndexer::Lock(void)
+{
+  mutex.Lock();
+  if (!index)
+     mutex.Unlock();
+  return index;
+}
+
+void cDupesIndexer::Unlock(void)
+{
+  mutex.Unlock();
+}
+
+void cDupesIndexer::Action(void)
+{
+  cStateKey StateKey;
+  cTimeMs Quiet;
+  bool Pending = false;
+  while (Running()) {
+        if (cRecordings::GetRecordingsRead(StateKey, 100)) {
+           StateKey.Remove();
+           Pending = true;
+           Quiet.Set(QUIETTIME);
+           }
+        if (Pending && Quiet.TimedOut()) {
+           Pending = false;
+           cTimeMs Time;
+           cDupesIndex *Index = new cDupesIndex;
+           {
+             LOCK_RECORDINGS_READ;
+             for (const cRecording *Recording = Recordings->First(); Recording; Recording = Recordings->Next(Recording))
+                 Index->Add(Recording);
+           }
+           Index->Build();
+           {
+             cMutexLock MutexLock(&mutex);
+             delete index;
+             index = Index;
+             buildTime = Time.Elapsed();
+           }
+           isyslog("dupes: indexed %d recordings with %d words in %d ms", Index->Count(), Index->Words(), buildTime);
+           }
+        wait.Wait(1000);
+        }
+}
