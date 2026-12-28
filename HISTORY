@@ -1,6 +1,11 @@
 VDR Plugin 'dupes' Revision History
 -----------------------------------
 
+2026-12-28: Version 0.3.0
+
+- Blue in the info of a recording opens VDR's menu "Edit recording", to
+  rename or move the recording (needs vdr 2.8.4-rm9).
+
 2026-12-28: Version 0.2.0
 
 - Season and episode numbers ("S01/E09", "S01E09") distinguish episodes.
