@@ -1,6 +1,12 @@
 VDR Plugin 'dupes' Revision History
 -----------------------------------
 
+2026-12-28: Version 0.2.0
+
+- Season and episode numbers ("S01/E09", "S01E09") distinguish episodes.
+- A recording without description is found by its name.
+- Parts and sequels of the same title are listed reliably.
+
 2026-12-28: Version 0.1.1
 
 - Paths that don't fit into a line of the list of duplicates are shortened:
