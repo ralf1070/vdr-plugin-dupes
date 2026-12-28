@@ -8,6 +8,8 @@
 #include "index.h"
 #include <vdr/menu.h>
 #include <vdr/recording.h>
+#include <vdr/skins.h>
+#include <vdr/font.h>
 #include <vdr/interface.h>
 #include <vdr/status.h>
 #include <vdr/videodir.h>
@@ -16,6 +18,9 @@
 #include <time.h>
 
 #define MAXCANDIDATES  50 // most candidates shown in a list
+#define MINPATHHEAD     5 // characters of a shortened path that stay visible at its start
+
+static const int ListTabs[] = { 6, 5, 6, 9, 9 }; // the columns of a list before the path
 
 static std::string LastList;   // the list a recording was played from
 static std::string Played;     // the recording played from it
@@ -93,18 +98,22 @@ class cDupesItem : public cOsdItem {
 private:
   std::string folder;      // for a folder
   std::string fileName;    // for a recording
-  std::string path;        // folder and name of the recording, for messages
+  std::string path;        // folder and name of the recording, the last column of a list
+  size_t common;           // the length of the folders at the start of path all items of the list share
+  size_t nameStart;        // where the name of the recording starts in path
   bool edited;
   bool top;                // the recording a list is about
   bool busy;               // being recorded, cut, moved or copied
 public:
   cDupesItem(const char *Text, const std::string &Folder, const std::string &FileName, const std::string &Path = "", bool Edited = false, bool Top = false, bool Busy = false);
+  virtual void SetMenuItem(cSkinDisplayMenu *DisplayMenu, int Index, bool Current, bool Selectable) override;
   const std::string &Folder(void) const { return folder; }
   const std::string &FileName(void) const { return fileName; }
   const std::string &Path(void) const { return path; }
   bool Edited(void) const { return edited; }
   bool Top(void) const { return top; }
   bool Busy(void) const { return busy; }
+  void SetPathParts(size_t Common, size_t NameStart) { common = Common; nameStart = NameStart; }
   };
 
 cDupesItem::cDupesItem(const char *Text, const std::string &Folder, const std::string &FileName, const std::string &Path, bool Edited, bool Top, bool Busy)
@@ -113,9 +122,50 @@ cDupesItem::cDupesItem(const char *Text, const std::string &Folder, const std::s
 ,fileName(FileName)
 ,path(Path)
 {
+  common = 0;
+  nameStart = 0;
   edited = Edited;
   top = Top;
   busy = Busy;
+}
+
+static std::string ShortenPath(const std::string &FullPath, size_t Common, size_t NameStart, const cFont *Font, int Width)
+{
+  if (Font->Width(FullPath.c_str()) <= Width)
+     return FullPath;
+  std::string Path = FullPath.substr(Common);
+  if (Font->Width(Path.c_str()) <= Width)
+     return Path;
+  if (NameStart <= Common)
+     return Path; // nothing left but the name
+  size_t Name = NameStart - 1 - Common; // the '/' before the name
+  size_t Head = Utf8SymChars(Path.c_str(), MINPATHHEAD);
+  if (Name <= Head)
+     return Path;
+  std::string Prefix = Path.substr(0, Head) + "...";
+  for (size_t p = Head; p < Name; ) {
+      p += Utf8CharLen(Path.c_str() + p);
+      std::string s = Prefix + Path.substr(p);
+      if (Font->Width(s.c_str()) <= Width)
+         return s;
+      }
+  return Prefix + Path.substr(Name);
+}
+
+void cDupesItem::SetMenuItem(cSkinDisplayMenu *DisplayMenu, int Index, bool Current, bool Selectable)
+{
+  const char *Tab = path.empty() ? NULL : strrchr(Text(), '\t');
+  int Width = DisplayMenu->GetTextAreaWidth(); // 0 if the skin doesn't tell
+  if (Tab && Width > 0) {
+     int Columns = 1; // spacing
+     for (size_t i = 0; i < sizeof(ListTabs) / sizeof(ListTabs[0]); i++)
+         Columns += ListTabs[i];
+     Width -= Columns * cSkinDisplay::AvgCharWidth();
+     std::string s = std::string(Text(), Tab + 1 - Text()) + ShortenPath(path, common, nameStart, DisplayMenu->GetTextAreaFont(false), Width);
+     DisplayMenu->SetItem(s.c_str(), Index, Current, Selectable);
+     }
+  else
+     cOsdItem::SetMenuItem(DisplayMenu, Index, Current, Selectable);
 }
 
 // --- deleting and moving ---------------------------------------------------
@@ -372,7 +422,7 @@ int cDupesRow::Compare(const cDupesRow &Row) const
 }
 
 cMenuDupesList::cMenuDupesList(const std::string &FileName)
-:cOsdMenu(tr("Duplicates"), 6, 5, 6, 9, 9)
+:cOsdMenu(tr("Duplicates"), ListTabs[0], ListTabs[1], ListTabs[2], ListTabs[3], ListTabs[4])
 ,fileName(FileName)
 {
   edited = false;
@@ -453,6 +503,19 @@ void cMenuDupesList::Set(void)
       }
   edited = Rows[0].entry->edited;
   topBusy = Rows[0].busy;
+  // Folders are compared as a whole and in VDR's form, with FOLDERDELIMCHAR
+  // between them: a folder's own name may contain a '/'.
+  std::string Common; // the folders all recordings are in, with a trailing FOLDERDELIMCHAR
+  for (size_t r = 0; r < Rows.size(); r++) {
+      const cDupesEntry &e = *Rows[r].entry;
+      std::string Folder = e.folder.empty() ? "" : e.folder + FOLDERDELIMCHAR;
+      if (r == 0)
+         Common = Folder;
+      while (!Common.empty() && Folder.compare(0, Common.size(), Common) != 0) {
+            size_t p = Common.rfind(FOLDERDELIMCHAR, Common.size() - 2);
+            Common.erase(p == std::string::npos ? 0 : p + 1);
+            }
+      }
   for (size_t r = 0; r < Rows.size(); r++) {
       const cDupesRow &Row = Rows[r];
       const cDupesEntry &e = *Row.entry;
@@ -464,7 +527,9 @@ void cMenuDupesList::Set(void)
       std::string Path = e.folder.empty() ? e.name : FolderPath(e.folder) + "/" + e.name;
       cString Text = cString::sprintf("%s%s\t%s\t%s\t%s\t%s\t%s", r == Best && Rows.size() > 1 ? "*" : "", *Score, *Length, *Net, *Quality, *FormatDate(e.start), Path.c_str());
       std::string FileName = r ? e.fileName : fileName;
-      Add(new cDupesItem(Text, "", FileName, Path, e.edited, r == 0, Row.busy), FileName == Selected);
+      cDupesItem *Item = new cDupesItem(Text, "", FileName, Path, e.edited, r == 0, Row.busy);
+      Item->SetPathParts(Common.size(), Path.size() - e.name.size());
+      Add(Item, FileName == Selected);
       if (r == 0)
          Add(new cOsdItem("", osUnknown, false)); // sets the recording apart from its candidates
       }
