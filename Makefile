@@ -49,6 +49,9 @@ SOFILE = libvdr-$(PLUGIN).so
 ### Includes and Defines (add further entries here):
 
 INCLUDES += $(if $(VDRDIR),-I$(VDRDIR)/include)
+INCLUDES += $(shell $(PKG_CONFIG) --cflags fontconfig)
+
+LIBS += $(shell $(PKG_CONFIG) --libs fontconfig)
 
 DEFINES += -DPLUGIN_NAME_I18N='"$(PLUGIN)"'
 
@@ -108,7 +111,7 @@ install-i18n: $(I18Nmsgs)
 
 $(SOFILE): $(OBJS)
 	@echo LD $@
-	$(Q)$(CXX) $(CXXFLAGS) $(LDFLAGS) -shared $(OBJS) -o $@
+	$(Q)$(CXX) $(CXXFLAGS) $(LDFLAGS) -shared $(OBJS) $(LIBS) -o $@
 
 install-lib: $(SOFILE)
 	install -D $^ $(DESTDIR)$(LIBDIR)/$^.$(APIVERSION)

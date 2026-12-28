@@ -13,6 +13,7 @@
 #include <vdr/interface.h>
 #include <vdr/status.h>
 #include <vdr/videodir.h>
+#include <fontconfig/fontconfig.h>
 #include <map>
 #include <set>
 #include <time.h>
@@ -20,7 +21,10 @@
 #define MAXCANDIDATES  50 // most candidates shown in a list
 #define MINPATHHEAD     5 // characters of a shortened path that stay visible at its start
 
-static const int ListTabs[] = { 6, 5, 6, 9, 9 }; // the columns of a list before the path
+#define CHARTEXTMISSING 0xE01D // VDRSymbols: a text page, struck through
+#define CHARBALLOTBOXX  0x2612 // ☒
+
+static const int ListTabs[] = { 6, 5, 6, 10, 9 }; // the columns of a list before the path
 
 static std::string LastList;   // the list a recording was played from
 static std::string Played;     // the recording played from it
@@ -90,6 +94,46 @@ static std::string FolderPath(const std::string &Folder)
          Path[i] = '/';
       }
   return Path;
+}
+
+static int FontHasChar(const cFont *Font, uint Char)
+{
+  // the name of a FreeType font is the name of its file:
+  const char *FileName = Font->FontName();
+  if (isempty(FileName))
+     return -1;
+  int Has = -1;
+  FcInit();
+  FcPattern *Pattern = FcPatternBuild(NULL, FC_FILE, FcTypeString, FileName, (char *)NULL);
+  FcObjectSet *Objects = FcObjectSetBuild(FC_CHARSET, (char *)NULL);
+  if (FcFontSet *Fonts = FcFontList(NULL, Pattern, Objects)) {
+     for (int i = 0; i < Fonts->nfont && Has <= 0; i++) {
+         FcCharSet *CharSet = NULL;
+         if (FcPatternGetCharSet(Fonts->fonts[i], FC_CHARSET, 0, &CharSet) == FcResultMatch)
+            Has = FcCharSetHasChar(CharSet, Char) ? 1 : 0;
+         }
+     FcFontSetDestroy(Fonts);
+     }
+  FcObjectSetDestroy(Objects);
+  FcPatternDestroy(Pattern);
+  return Has;
+}
+
+static const char *TextMissingMark(const cFont *Font)
+{
+  static std::string FontName;
+  static const char *Mark = NULL;
+  const char *Name = Font->FontName() ? Font->FontName() : "";
+  if (!Mark || FontName != Name) {
+     FontName = Name;
+     if (FontHasChar(Font, CHARTEXTMISSING) > 0)
+        Mark = "\uE01D";
+     else if (FontHasChar(Font, CHARBALLOTBOXX) != 0)
+        Mark = "☒";
+     else
+        Mark = "-";
+     }
+  return Mark;
 }
 
 // --- cDupesItem ------------------------------------------------------------
@@ -231,6 +275,21 @@ static bool DeleteRecording(const std::string &FileName)
   return true;
 }
 
+static bool TakeDescription(cRecording *Recording, const cRecording *Other)
+{
+  cRecordingInfo *Info = Recording->Info();
+  const cRecordingInfo *OtherInfo = Other->Info();
+  std::string Description = Info->Description() ? Info->Description() : "";
+  std::string OtherDescription = OtherInfo->Description() ? OtherInfo->Description() : "";
+  size_t OtherLength = DescriptionLength(OtherDescription);
+  if (DescriptionLength(Description) > 0 || OtherLength == 0)
+     return false;
+  Info->SetDescription((OtherDescription.substr(0, OtherLength) + Description).c_str());
+  if (isempty(Info->ShortText()))
+     Info->SetShortText(OtherInfo->ShortText());
+  return Recording->WriteInfo();
+}
+
 const char *DupesReplace(const std::string &FileName, const std::string &Duplicate, std::string &NewFileName, bool MainThread)
 {
   NewFileName.clear();
@@ -240,6 +299,7 @@ const char *DupesReplace(const std::string &FileName, const std::string &Duplica
   // that nothing is lost if that fails:
   int OldResume = -1, OldFrames = 0, NewResume = -1, NewFrames = 0;
   bool Pes = false;
+  bool Described = false;
   {
     LOCK_RECORDINGS_WRITE;
     cRecording *Recording = Recordings->GetByName(FileName.c_str());
@@ -250,13 +310,17 @@ const char *DupesReplace(const std::string &FileName, const std::string &Duplica
        NewResume = Recording->GetResume();
        NewFrames = Recording->NumFrames();
        Pes = Recording->IsPesRecording();
-       if (Recording->ChangeName(Other->Name()))
+       if (Recording->ChangeName(Other->Name())) {
           NewFileName = Recording->FileName();
+          Described = TakeDescription(Recording, Other);
+          }
        }
   }
   if (NewFileName.empty())
      return trNOOP("Error while changing folder/name!");
   isyslog("dupes: moved %s to %s", FileName.c_str(), NewFileName.c_str());
+  if (Described)
+     isyslog("dupes: description of %s taken from %s", NewFileName.c_str(), Duplicate.c_str());
   cRecordings::TouchUpdate();
   SetGone(FileName);
   // a duplicate that has been watched makes the recording watched, at the
@@ -412,6 +476,8 @@ int cDupesRow::Compare(const cDupesRow &Row) const
 {
   if (entry->hd >= 0 && Row.entry->hd >= 0 && entry->hd != Row.entry->hd)
      return entry->hd - Row.entry->hd;
+  if (entry->hasDescription != Row.entry->hasDescription)
+     return entry->hasDescription ? 1 : -1;
   double Errors = ErrorsPerHour();
   double RowErrors = Row.ErrorsPerHour();
   if (Errors >= 0 && RowErrors >= 0 && int(Errors) != int(RowErrors))
@@ -516,6 +582,7 @@ void cMenuDupesList::Set(void)
             Common.erase(p == std::string::npos ? 0 : p + 1);
             }
       }
+  const char *TextMissing = TextMissingMark(DisplayMenu()->GetTextAreaFont(false));
   for (size_t r = 0; r < Rows.size(); r++) {
       const cDupesRow &Row = Rows[r];
       const cDupesEntry &e = *Row.entry;
@@ -524,6 +591,8 @@ void cMenuDupesList::Set(void)
       cString Net = e.edited || Row.netMinutes < 0 ? cString("") : cString::sprintf("(%d')", Row.netMinutes);
       double Errors = Row.ErrorsPerHour();
       cString Quality = Row.busy ? cString(tr("in use")) : cString::sprintf("%s %s", e.hd < 0 ? "?" : e.hd ? "HD" : "SD", Errors < 0 ? "?" : *cString::sprintf("%d/h", int(Errors + 0.5)));
+      if (!e.hasDescription)
+         Quality = cString::sprintf("%s %s", *Quality, TextMissing);
       std::string Path = e.folder.empty() ? e.name : FolderPath(e.folder) + "/" + e.name;
       cString Text = cString::sprintf("%s%s\t%s\t%s\t%s\t%s\t%s", r == Best && Rows.size() > 1 ? "*" : "", *Score, *Length, *Net, *Quality, *FormatDate(e.start), Path.c_str());
       std::string FileName = r ? e.fileName : fileName;

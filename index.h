@@ -17,6 +17,10 @@
 
 #define SCORETHRESHOLD  0.30 // candidates below this are not listed
 
+size_t DescriptionLength(const std::string &Description);
+       ///< Returns the length of Description without the list of cuts
+       ///< ("Schnitte: ...") some descriptions end with.
+
 class cDupesEntry {
 public:
   std::string fileName;    // full path of the recording's directory

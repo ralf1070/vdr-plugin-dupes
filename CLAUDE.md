@@ -47,6 +47,12 @@ Raspberry Pi, with the recordings on a server and shared via NFS.
   delete, Blue replace (only if both are edited versions), Ok info. Green is
   reserved for "duplicate yes/no". In the info, Blue opens VDR's own menu
   "Edit recording" (`cMenuRecordingEdit`, exported by `2.8.4-rm9`).
+- **Best version** (`cDupesRow::Compare()`): HD, then with description, then
+  errors per hour, net length, newer. A missing description is marked in
+  the quality column: U+E01D of VDRSymbols (`20100612-rm2`) if the font of
+  the skin has it (asked via fontconfig), else ☒. Replace copies the
+  description (and short text, if missing) of the deleted recording to the
+  kept one if that has none; a list of cuts ("Schnitte: ...") stays.
 
 ## Conventions
 
@@ -78,6 +84,8 @@ Raspberry Pi, with the recordings on a server and shared via NFS.
   on the server (`ruRemote` with `ruSrc`/`ruDst`).
 - Recording paths: `FileName()` is the full path; `Name()`/`Folder()` use
   `~` (`FOLDERDELIMCHAR`); `ChangeName()` takes the `Name()` form.
+- `cFont::FontName()` of a FreeType font is the font's file name, not its
+  family name (`cFont::CreateFont()` passes the file).
 - Some recording names are not valid UTF-8; macOS can't unpack them.
 
 ## Testing
@@ -111,9 +119,6 @@ Timings on a Raspberry Pi 4: index 2.1 s, counts 66 s, a list in well under a
 second.
 
 ## Open
-
-- Show a missing description in the list (a real drawback of a recording)
-  and count it against the version when marking the best one.
 
 - Green: "duplicate yes/no", stored (SQLite planned) with the features of
   the pair — the data for learning the weights.

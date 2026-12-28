@@ -22,6 +22,12 @@
 
 cDupesIndexer DupesIndexer;
 
+size_t DescriptionLength(const std::string &Description)
+{
+  size_t p = Description.find("\nSchnitte: ");
+  return p == std::string::npos ? Description.size() : p;
+}
+
 // --- cDupesEntry -----------------------------------------------------------
 
 int cDupesEntry::Minutes(void) const
@@ -132,9 +138,7 @@ void cDupesIndex::Build(void)
   // the words of each recording:
   for (size_t i = 0; i < entries.size(); i++) {
       cDupesEntry &e = entries[i];
-      size_t p = e.description.find("\nSchnitte: ");
-      if (p != std::string::npos)
-         e.description.erase(p);
+      e.description.erase(DescriptionLength(e.description));
       e.hasDescription = !e.description.empty();
       if (!Episode(e.title, e.season, e.episode))
          Episode(e.shortText, e.season, e.episode);
