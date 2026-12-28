@@ -15,6 +15,7 @@
 #define SIGNIFICANTWORDS   12    // the rarest words of a recording used to find candidates
 #define MAXDFSHARE         0.03  // words in more recordings than this share are ignored
 #define LABELMAXDF         300   // title/short text words in more recordings are metadata
+#define NAMEMAXCOUNT       5     // a name (title and short text) of more recordings names no episode
 #define SERIESMINSIZE      5     // folders with fewer recordings have no series words
 #define SERIESSHARE        0.15  // words in more than this share of a folder belong to the series
 #define QUIETTIME          10000 // ms without changes to the recordings before the index is rebuilt
@@ -52,14 +53,19 @@ int cDupesEntry::NetMinutes(void) const
 double cDupesFeatures::HandScore(void) const
 {
   double Score = cosine;
-  if (label >= 0)
+  if (oneDescription && namesUnique) {
+     // the names are all there is to compare (see SCORING.md)
+     double Label = std::max(labelOnly, 0.0);
+     Score = Label * (0.3 + 0.7 * Label);
+     }
+  else if (label >= 0)
      Score = (0.75 * cosine + 0.25 * label) * (0.3 + 0.7 * label);
   if (titles && title < 0.2 && cosine < 0.5)
      Score *= 0.6;
   if (sequel)
-     Score *= 0.3;
+     Score *= 0.35;
   if (part)
-     Score *= 0.3;
+     Score *= 0.35;
   if (yearDiff && cosine < 0.7)
      Score *= 0.3;
   return Score;
@@ -129,6 +135,9 @@ void cDupesIndex::Build(void)
       size_t p = e.description.find("\nSchnitte: ");
       if (p != std::string::npos)
          e.description.erase(p);
+      e.hasDescription = !e.description.empty();
+      if (!Episode(e.title, e.season, e.episode))
+         Episode(e.shortText, e.season, e.episode);
       e.year = ProductionYear(e.shortText.c_str());
       e.part = PartNumber((e.shortText + " " + e.title).c_str());
       e.sequel = SequelNumber(e.title.c_str());
@@ -169,13 +178,17 @@ void cDupesIndex::Build(void)
   // how common each word is:
   df.assign(words.size(), 0);
   labelDf.assign(words.size(), 0);
+  std::map<std::vector<int>, int> NameCount;
   for (size_t i = 0; i < entries.size(); i++) {
       const cDupesEntry &e = entries[i];
       for (size_t t = 0; t < e.terms.size(); t++)
           df[e.terms[t].first]++;
       for (size_t t = 0; t < e.labelWords.size(); t++)
           labelDf[e.labelWords[t]]++;
+      NameCount[e.labelWords]++;
       }
+  for (size_t i = 0; i < entries.size(); i++)
+      entries[i].nameCount = NameCount[entries[i].labelWords];
   int n = entries.size();
   maxDf = std::max(2, int(n * MAXDFSHARE));
   // the weighted words of each recording:
@@ -328,6 +341,7 @@ cDupesFeatures cDupesIndex::Features(int a, int b) const
   Label(A.labelWords, Common, LabelA);
   Label(B.labelWords, Common, LabelB);
   f.label = !LabelA.empty() && !LabelB.empty() ? LabelJaccard(LabelA, LabelB) : -1;
+  f.labelOnly = f.label;
   std::vector<int> NameA, NameB;
   Label(A.titleLabelWords, Common, NameA);
   Label(B.titleLabelWords, Common, NameB);
@@ -342,7 +356,16 @@ cDupesFeatures cDupesIndex::Features(int a, int b) const
   f.title = Jaccard(A.titleWords, B.titleWords);
   f.titles = !A.titleWords.empty() && !B.titleWords.empty();
   f.sequel = A.sequel != B.sequel;
-  f.part = A.part && B.part && A.part != B.part;
+  if (A.episode && B.episode)
+     f.part = A.season != B.season || A.episode != B.episode;
+  else {
+     // a series numbered "(9)" in one and "(S01/E09)" in the other:
+     int PartA = A.episode ? A.episode : A.part;
+     int PartB = B.episode ? B.episode : B.part;
+     f.part = PartA && PartB && PartA != PartB;
+     }
+  f.oneDescription = A.hasDescription != B.hasDescription;
+  f.namesUnique = A.nameCount <= NAMEMAXCOUNT && B.nameCount <= NAMEMAXCOUNT;
   f.yearKnown = A.year && B.year;
   f.yearDiff = f.yearKnown && abs(A.year - B.year) > 1;
   return f;

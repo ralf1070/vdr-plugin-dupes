@@ -323,6 +323,64 @@ int PartNumber(const char *s)
   return 0;
 }
 
+static size_t SkipBlanks(const std::string &s, size_t p)
+{
+  while (p < s.size() && isspace((unsigned char)s[p]))
+        p++;
+  return p;
+}
+
+static size_t Digits(const std::string &s, size_t p, size_t Max, int &Number)
+{
+  size_t q = p;
+  while (q < s.size() && isdigit((unsigned char)s[q]) && q - p < Max)
+        q++;
+  if (q == p || (q < s.size() && isdigit((unsigned char)s[q])))
+     return std::string::npos;
+  Number = atoi(s.substr(p, q - p).c_str());
+  return q;
+}
+
+bool Episode(std::string &Text, int &Season, int &Number)
+{
+  for (size_t i = 0; i < Text.size(); i++) {
+      bool Parenthesized = Text[i] == '(';
+      size_t p = i;
+      if (Parenthesized)
+         p = SkipBlanks(Text, p + 1);
+      else if (i > 0 && (isalnum((unsigned char)Text[i - 1]) || Text[i - 1] == '_' || (unsigned char)Text[i - 1] >= 0x80))
+         continue;
+      if (p >= Text.size() || toupper((unsigned char)Text[p]) != 'S')
+         continue;
+      int s, e;
+      if ((p = Digits(Text, p + 1, 2, s)) == std::string::npos)
+         continue;
+      p = SkipBlanks(Text, p);
+      if (Parenthesized) {
+         if (p >= Text.size() || Text[p] != '/')
+            continue;
+         p = SkipBlanks(Text, p + 1);
+         }
+      if (p >= Text.size() || toupper((unsigned char)Text[p]) != 'E')
+         continue;
+      if ((p = Digits(Text, p + 1, 3, e)) == std::string::npos)
+         continue;
+      if (Parenthesized) {
+         p = SkipBlanks(Text, p);
+         if (p >= Text.size() || Text[p] != ')')
+            continue;
+         p++;
+         }
+      else if (p < Text.size() && IsWordByte(Text.c_str() + p))
+         continue;
+      Season = s;
+      Number = e;
+      Text.replace(i, p - i, " ");
+      return true;
+      }
+  return false;
+}
+
 int ProductionYear(const char *ShortText)
 {
   if (!ShortText)

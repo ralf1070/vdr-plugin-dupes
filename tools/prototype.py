@@ -20,6 +20,7 @@ TOP_TERMS = 12          # rarest terms of a query used to find candidates
 MAX_DF_SHARE = 0.03     # terms in more recordings than this are ignored
 MIN_TOKEN_LEN = 3
 LABEL_MAX_DF = 300      # title/short text words in more recordings are metadata
+NAME_MAX_COUNT = 5      # a name (title and short text) of more recordings names no episode
 
 STOPWORDS = set("""
 aber alle allem allen aller alles als also am an ander andere anderen auch auf aus
@@ -41,6 +42,18 @@ def labelTokens(text):
     """Words of a title: only articles are left out, 'neues' or 'zwei' count."""
     return {t for t in re.findall(r"[^\W_]+", normalize(text))
             if len(t) >= MIN_TOKEN_LEN and t not in ARTICLES and not t.isdigit()}
+
+
+EPISODE = re.compile(r"\(\s*S(\d{1,2})\s*/\s*E(\d{1,3})\s*\)|\bS(\d{1,2})\s*E(\d{1,3})\b", re.I)
+
+
+def episode(text):
+    """Season and episode ('(S01/E09)', 'S01E09') and the text without them."""
+    match = EPISODE.search(text)
+    if not match:
+        return None, text
+    season, number = (match.group(1), match.group(2)) if match.group(1) else (match.group(3), match.group(4))
+    return (int(season), int(number)), text[:match.start()] + " " + text[match.end():]
 
 
 ROMAN = {"ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6, "vii": 7, "viii": 8, "ix": 9, "x": 10, "xi": 11}
@@ -112,13 +125,16 @@ class Recording:
                 if len(fields) >= 2 and fields[0] in ("1", "5"):
                     ctype = int(fields[1], 16)
                     self.hd = ctype >= 0x09 if fields[0] == "1" else ctype >= 0x0B
+        self.episode, self.title = episode(self.title)
+        if not self.episode:
+            self.episode, self.short = episode(self.short)
         self.titleTokens = set(tokens(self.title))
         self.shortTokens = set(tokens(self.short))
         self.labelTokens = labelTokens(self.title) | labelTokens(self.short)
         years = re.findall(r"(?<![\d.])(?:19|20)\d\d\b", self.short)
         self.year = int(years[0]) if years else None
         match = re.search(r"\((\d+)(?:/\d+)?\)|\bTeil (\d+)\b", self.short + " " + self.title)
-        self.part = (match.group(1) or match.group(2)) if match else None
+        self.part = int(match.group(1) or match.group(2)) if match else None
         self.sequel = sequelNumber(self.title)
         self.terms = Counter()
         for weight, text in ((3, self.title), (2, self.short), (1, self.desc)):
@@ -195,8 +211,10 @@ class Index:
         self.maxDf = max(2, int(n * MAX_DF_SHARE))
         self.idf = {t: math.log(n / d) for t, d in self.df.items()}
         self.labelDf = Counter()
+        self.nameCount = Counter()
         for r in recordings:
             self.labelDf.update(r.labelTokens)
+            self.nameCount[frozenset(r.labelTokens)] += 1
         self.folderDf = defaultdict(Counter)
         self.folderSize = Counter()
         self.seriesCache = {}
@@ -237,6 +255,7 @@ class Index:
         cosine = self.cosine(self.vectors[i], self.vectors[j], common)
         labelA, labelB = self.label(a, common), self.label(b, common)
         short = self.labelJaccard(labelA, labelB) if labelA and labelB else None
+        label = short
         nameA, nameB = self.titleLabel(a, common), self.titleLabel(b, common)
         contained = False
         if nameA and nameB:
@@ -248,11 +267,15 @@ class Index:
         return {
             "cosine": cosine,
             "short": short,
+            "label": label,
             "contained": contained,
             "title": jaccard(a.titleTokens, b.titleTokens),
             "titles": bool(a.titleTokens and b.titleTokens),
             "sequel": a.sequel != b.sequel,
-            "part": bool(a.part and b.part and a.part != b.part),
+            "part": otherPart(a, b),
+            "noDesc": bool(a.desc) != bool(b.desc),
+            "nameUnique": self.nameCount[frozenset(a.labelTokens)] <= NAME_MAX_COUNT
+                          and self.nameCount[frozenset(b.labelTokens)] <= NAME_MAX_COUNT,
             "yearDiff": bool(a.year and b.year and abs(a.year - b.year) > 1),
             "yearKnown": bool(a.year and b.year),
         }
@@ -300,17 +323,37 @@ class Index:
         return weight(a & b) / union if union else 0.0
 
 
+def otherPart(a, b):
+    """Another part or episode: '(2)' and '(3)', 'S01/E09' and 'S01/E10'. A
+    series numbered '(9)' in one recording and 'S01/E09' in another is
+    compared by the episode alone."""
+    if a.episode and b.episode:
+        return a.episode != b.episode
+    numberA = a.episode[1] if a.episode else a.part
+    numberB = b.episode[1] if b.episode else b.part
+    return bool(numberA and numberB and numberA != numberB)
+
+
 def handScore(f):
     cosine, short = f["cosine"], f["short"]
     score = cosine
-    if short is not None:
+    if f["noDesc"] and f["nameUnique"]:
+        # only one has a description, so the names are all there is to
+        # compare; not a title merely contained in the other, as old
+        # recordings may have their description in the title. If both have
+        # none, or the name is shared by many recordings, the cosine of
+        # titles and short texts stays: different episodes of the same name
+        # (old children's programmes) would otherwise be duplicates
+        label = f["label"] or 0.0
+        score = label * (0.3 + 0.7 * label)
+    elif short is not None:
         score = (0.75 * cosine + 0.25 * short) * (0.3 + 0.7 * short)
     if f["titles"] and f["title"] < 0.2 and cosine < 0.5:
         score *= 0.6
     if f["sequel"]:
-        score *= 0.3
+        score *= 0.35
     if f["part"]:
-        score *= 0.3
+        score *= 0.35
     if f["yearDiff"] and cosine < 0.7:
         score *= 0.3
     return score

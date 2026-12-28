@@ -31,6 +31,10 @@ int SequelNumber(const char *Title);
      ///< or 0 if there is none. Parts in parentheses ("(2)") are not sequels.
 int PartNumber(const char *s);
      ///< Returns the number of a part in s ("(2)", "(2/3)", "Teil 2"), or 0.
+bool Episode(std::string &Text, int &Season, int &Number);
+     ///< Looks for season and episode in Text ("(S01/E09)", "S01E09"). If there
+     ///< are, stores them in Season and Number, replaces them in Text with a
+     ///< blank and returns true.
 int ProductionYear(const char *ShortText);
      ///< Returns the first year in ShortText that is not part of a date
      ///< ("Mystery, USA 1997 (WH vom 05.10.2026)" gives 1997), or 0.

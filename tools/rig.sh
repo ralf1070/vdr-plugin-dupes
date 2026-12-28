@@ -6,8 +6,8 @@ mkdir -p /tmp/cfg /tmp/cache && touch /tmp/cfg/channels.conf /tmp/cfg/sources.co
 vdr -c /tmp/cfg -v /video --cachedir=/tmp/cache --no-kbd -l 3 -Pdummydev -Pdupes >/dev/null 2>&1 &
 until grep -q "dupes: indexed" /tmp/log; do sleep 1; done
 grep -E "scanner thread|dupes:" /tmp/log | sed 's/.*vdr: //'
-svdrpsend PLUG dupes STAT | grep "^2"
+svdrpsend PLUG dupes STAT | grep "^900"
 while IFS= read -r path; do
   echo "== $path"
-  svdrpsend PLUG dupes DUPES "$path" 5 | grep -E "^250[- ]" | sed -E 's/^250[- ]//' | grep -v "^No candidates"
+  svdrpsend PLUG dupes DUPES "$path" 5 | grep -E "^900[- ]" | sed -E 's/^900[- ]//' | grep -v "^No candidates"
 done < /paths.txt

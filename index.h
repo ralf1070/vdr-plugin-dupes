@@ -35,14 +35,18 @@ public:
   int hd;                  // 1 HD, 0 SD, -1 unknown
   int year;                // production year, 0 if unknown
   int part;                // "(2)", "Teil 2"; 0 if none
+  int season;              // "(S01/E09)": 1; 0 if none
+  int episode;             // "(S01/E09)": 9; 0 if none
   int sequel;              // "Ice Age 4"; 0 if none
+  bool hasDescription;
+  int nameCount;           // the number of recordings with the same label words
   std::vector<std::pair<int, float> > terms;    // weighted word counts, in the order the words first occur
   std::vector<int> titleWords;                  // sorted
   std::vector<int> labelWords;                  // sorted; the words naming the film or episode
   std::vector<int> titleLabelWords;             // sorted; the same from the title alone
   std::vector<std::pair<int, float> > vector;   // TF-IDF, sorted by word
   std::vector<std::pair<int, float> > ranked;   // the same, by weight (descending, stable)
-  cDupesEntry(void) { start = 0; pes = edited = false; framesPerSecond = 0; frames = errors = hd = -1; year = part = sequel = 0; }
+  cDupesEntry(void) { start = 0; pes = edited = hasDescription = false; framesPerSecond = 0; frames = errors = hd = -1; year = part = season = episode = sequel = nameCount = 0; }
   int Minutes(void) const;
        ///< Returns the length in minutes, or -1 if unknown.
   int NetMinutes(void) const;
@@ -56,11 +60,14 @@ class cDupesFeatures {
 public:
   double cosine;           // of the descriptions, without the words of the series
   double label;            // similarity of the names, -1 if one of them has none
+  double labelOnly;        // the same without the subtitle rule below, -1 if one of them has none
   bool contained;          // one title is the other plus a subtitle
+  bool oneDescription;     // only one of them has a description
+  bool namesUnique;        // neither name is shared by more than NAMEMAXCOUNT recordings
   double title;            // Jaccard index of the title words
   bool titles;             // both have title words
   bool sequel;             // the sequel numbers differ
-  bool part;               // the part numbers differ
+  bool part;               // the part or episode numbers differ
   bool yearDiff;           // the production years differ by more than one
   bool yearKnown;          // both have a production year
   double HandScore(void) const;

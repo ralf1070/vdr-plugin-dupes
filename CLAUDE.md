@@ -110,6 +110,9 @@ second.
 
 ## Open
 
+- Show a missing description in the list (a real drawback of a recording)
+  and count it against the version when marking the best one.
+
 - Green: "duplicate yes/no", stored (SQLite planned) with the features of
   the pair — the data for learning the weights.
 - Entry from VDR's "Edit recording" menu: needs a patch on the VDR core.
