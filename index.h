@@ -17,6 +17,10 @@
 
 #define SCORETHRESHOLD  0.30 // candidates below this are not listed
 
+cString DupesRelativePath(const std::string &FileName);
+       ///< Returns the path of the recording with the given FileName relative to
+       ///< the video directory, or FileName if it isn't in there.
+
 size_t DescriptionLength(const std::string &Description);
        ///< Returns the length of Description without the list of cuts
        ///< ("Schnitte: ...") some descriptions end with.

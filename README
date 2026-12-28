@@ -43,6 +43,12 @@ the font, run "fc-cache -f" and restart VDR.
 SVDRP commands:
 ---------------
   DUPES <recording> [ <max> ]   list the candidates for duplicates
+  GENINDEX [ <recording> ]      generate a new index file (and count the
+                                errors anew), or show what is queued
   STAT                          size of the index and time to build it
+
+In the info of a recording, Red has a new index file generated: by the
+SVDRP default host if one is set (the VDR that holds the recordings,
+which then needs this plugin too), else by this VDR.
 
 tools/prototype.py is the prototype the comparison was developed with.

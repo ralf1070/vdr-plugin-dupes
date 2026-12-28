@@ -63,3 +63,22 @@ msgstr "„%s“ ersetzen?"
 
 msgid "Error while changing folder/name!"
 msgstr "Fehler beim Ändern des Ordners bzw. Namens!"
+
+msgid "Only TS recordings get a new index file!"
+msgstr "Nur TS-Aufzeichnungen bekommen eine neue Index-Datei!"
+
+msgid "The index file is already being regenerated"
+msgstr "Die Index-Datei wird bereits regeneriert"
+
+msgid "Regenerating index file"
+msgstr "Index-Datei wird regeneriert"
+
+#, c-format
+msgid "No connection to %s!"
+msgstr "Keine Verbindung zu %s!"
+
+msgid "Button$New index"
+msgstr "Index neu bauen"
+
+msgid "Regenerate the index file?"
+msgstr "Index-Datei regenerieren?"

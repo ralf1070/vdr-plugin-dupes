@@ -8,8 +8,9 @@ Raspberry Pi, with the recordings on a server and shared via NFS.
 
 | File | What |
 |---|---|
-| `dupes.c` | plugin class, SVDRP (`DUPES`, `REPLACE`, `STAT`, `BENCH`), `MainThreadHook()` |
+| `dupes.c` | plugin class, SVDRP (`DUPES`, `REPLACE`, `GENINDEX`, `STAT`, `BENCH`), `MainThreadHook()` |
 | `index.c/.h` | `cDupesIndex` (entries, words, features, score), `cDupesIndexer` (thread) |
+| `genindex.c/.h` | `cDupesIndexGenerator` (thread, queue): new index files with `GenerateIndex()`; `DupesRequestIndex()` asks the default SVDRP host |
 | `text.c/.h` | normalization, words, part/sequel numbers, production year |
 | `menu.c/.h` | folder menu, list of duplicates, info, delete/replace, return after replay |
 | `tools/prototype.py` | the Python prototype the comparison was developed with — the reference |
@@ -46,7 +47,16 @@ Raspberry Pi, with the recordings on a server and shared via NFS.
 - **Keys in the list** follow VDR's Recordings menu: Red play, Yellow
   delete, Blue replace (only if both are edited versions), Ok info. Green is
   reserved for "duplicate yes/no". In the info, Blue opens VDR's own menu
-  "Edit recording" (`cMenuRecordingEdit`, exported by `2.8.4-rm9`).
+  "Edit recording" (`cMenuRecordingEdit`, exported by `2.8.4-rm9`), Red
+  has a new index file generated, which also counts the errors anew.
+- **New index files** belong to the VDR that owns the recordings: with a
+  default SVDRP host set, Red sends `PLUG dupes GENINDEX <path relative to
+  the video directory>` there, else it queues the recording here. So dupes
+  runs on the server too. Replies are trNOOP texts the client translates.
+  The generator thread works one recording after the other and finishes the
+  current one when VDR stops: an index file cut short would be taken for the
+  whole recording. `GenerateIndex()` leaked its generator up to `2.8.4-rm9`
+  (fixed in `-rm10`, `feature/genindex-leak`).
 - **Best version** (`cDupesRow::Compare()`): HD, then with description, then
   errors per hour, net length, newer. A missing description is marked in
   the quality column: U+E01D of VDRSymbols (`20100612-rm2`) if the font of
@@ -123,5 +133,6 @@ second.
 - Green: "duplicate yes/no", stored (SQLite planned) with the features of
   the pair — the data for learning the weights.
 - Entry from VDR's "Edit recording" menu: needs a patch on the VDR core.
-- Error counts of old recordings (VDR 2.4.6 didn't count them): regenerate
-  their index on the server on demand.
+- Error counts of old recordings (VDR 2.4.6 didn't count them): Red in the
+  info does it for one recording; still open is doing it for all recordings
+  of a list from the list.

@@ -7,6 +7,7 @@
 #include <vdr/plugin.h>
 #include <vdr/remote.h>
 #include <vdr/videodir.h>
+#include "genindex.h"
 #include "index.h"
 #include "menu.h"
 
@@ -16,10 +17,10 @@ static const char *MAINMENUENTRY  = trNOOP("Duplicates");
 
 class cPluginDupes : public cPlugin {
 private:
-  cString RelativePath(const std::string &FileName);
   cString RecordingFileName(const char *Arg);
   cString ListCandidates(const char *Option, int &ReplyCode);
   cString Replace(const char *Option, int &ReplyCode);
+  cString GenerateIndex(const char *Option, int &ReplyCode);
 public:
   cPluginDupes(void);
   virtual ~cPluginDupes() override;
@@ -52,6 +53,7 @@ bool cPluginDupes::Start(void)
 void cPluginDupes::Stop(void)
 {
   DupesStopStatus();
+  DupesIndexGenerator.Stop();
   DupesIndexer.Stop();
 }
 
@@ -59,15 +61,6 @@ void cPluginDupes::MainThreadHook(void)
 {
   if (DupesReturnPending())
      cRemote::CallPlugin("dupes");
-}
-
-cString cPluginDupes::RelativePath(const std::string &FileName)
-{
-  const char *VideoDirectory = cVideoDirectory::Name();
-  int l = strlen(VideoDirectory);
-  if (strncmp(FileName.c_str(), VideoDirectory, l) == 0 && FileName[l] == '/')
-     return FileName.c_str() + l + 1;
-  return FileName.c_str();
 }
 
 cString cPluginDupes::RecordingFileName(const char *Arg)
@@ -102,7 +95,29 @@ cString cPluginDupes::Replace(const char *Option, int &ReplyCode)
      ReplyCode = 554;
      return Error;
      }
-  return cString::sprintf("Replaced by %s", *RelativePath(NewFileName));
+  return cString::sprintf("Replaced by %s", *DupesRelativePath(NewFileName));
+}
+
+cString cPluginDupes::GenerateIndex(const char *Option, int &ReplyCode)
+{
+  char *Buffer = strdup(Option ? Option : "");
+  char *Arg = stripspace(skipspace(Buffer));
+  if (!*Arg) {
+     free(Buffer);
+     cString Status = DupesIndexGenerator.Status();
+     return isempty(Status) ? cString("No index file is being regenerated") : Status;
+     }
+  cString FileName = RecordingFileName(Arg);
+  free(Buffer);
+  if (!*FileName) {
+     ReplyCode = 501;
+     return "Recording not found";
+     }
+  if (const char *Error = DupesIndexGenerator.Add(FileName)) {
+     ReplyCode = 554;
+     return Error;
+     }
+  return "Regenerating index file";
 }
 
 cString cPluginDupes::ListCandidates(const char *Option, int &ReplyCode)
@@ -139,7 +154,7 @@ cString cPluginDupes::ListCandidates(const char *Option, int &ReplyCode)
   for (size_t c = 0; c < Candidates.size(); c++) {
       const cDupesCandidate &Candidate = Candidates[c];
       cString Label = Candidate.features.label >= 0 ? cString::sprintf("%.3f", Candidate.features.label) : cString("-");
-      Reply = cString::sprintf("%s%s%.3f %.3f %s %s", *Reply, c ? "\n" : "", Candidate.score, Candidate.features.cosine, *Label, *RelativePath(Index->Entry(Candidate.index).fileName));
+      Reply = cString::sprintf("%s%s%.3f %.3f %s %s", *Reply, c ? "\n" : "", Candidate.score, Candidate.features.cosine, *Label, *DupesRelativePath(Index->Entry(Candidate.index).fileName));
       }
   return *Reply ? Reply : cString("No candidates");
 }
@@ -157,6 +172,12 @@ const char **cPluginDupes::SVDRPHelpPages(void)
     "    Replace the recording <duplicate> by <recording>: move <recording> to\n"
     "    the folder and name of <duplicate>, then delete <duplicate>. Neither\n"
     "    may be in use. Both are given as with DUPES.",
+    "GENINDEX [ <recording> ]\n"
+    "    Generate a new index file for the given recording (as with DUPES), in\n"
+    "    the background, one recording after the other; this also counts its\n"
+    "    errors anew. The recording must be a TS recording and not in use.\n"
+    "    Without <recording>, show the recording being processed and those\n"
+    "    waiting.",
     "STAT\n"
     "    Show the size of the index and how long it took to build.",
     "BENCH [ <max> ]\n"
@@ -173,6 +194,8 @@ cString cPluginDupes::SVDRPCommand(const char *Command, const char *Option, int 
      return ListCandidates(Option, ReplyCode);
   if (strcasecmp(Command, "REPLACE") == 0)
      return Replace(Option, ReplyCode);
+  if (strcasecmp(Command, "GENINDEX") == 0)
+     return GenerateIndex(Option, ReplyCode);
   if (strcasecmp(Command, "BENCH") == 0 || strcasecmp(Command, "STAT") == 0) {
      std::shared_ptr<cDupesIndex> Index = DupesIndexer.Index();
      if (!Index) {

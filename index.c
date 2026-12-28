@@ -22,6 +22,15 @@
 
 cDupesIndexer DupesIndexer;
 
+cString DupesRelativePath(const std::string &FileName)
+{
+  const char *VideoDirectory = cVideoDirectory::Name();
+  int l = strlen(VideoDirectory);
+  if (strncmp(FileName.c_str(), VideoDirectory, l) == 0 && FileName[l] == '/')
+     return FileName.c_str() + l + 1;
+  return FileName.c_str();
+}
+
 size_t DescriptionLength(const std::string &Description)
 {
   size_t p = Description.find("\nSchnitte: ");

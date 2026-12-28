@@ -57,6 +57,7 @@ private:
   const cRecording *editing; // the recording in VDR's menu "Edit recording"
   eOSState Edit(void);
   void Edited(void);
+  eOSState NewIndex(void);
 public:
   cMenuDupesInfo(const std::string &FileName);
   const std::string &FileName(void) const { return fileName; }

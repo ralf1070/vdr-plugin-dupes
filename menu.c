@@ -5,6 +5,7 @@
  */
 
 #include "menu.h"
+#include "genindex.h"
 #include "index.h"
 #include <vdr/menu.h>
 #include <vdr/recording.h>
@@ -721,7 +722,17 @@ cMenuDupesInfo::cMenuDupesInfo(const std::string &FileName)
 {
   SetMenuCategory(mcRecordingInfo);
   editing = NULL;
-  SetHelp(NULL, NULL, NULL, tr("Button$Edit"));
+  SetHelp(tr("Button$New index"), NULL, NULL, tr("Button$Edit"));
+}
+
+eOSState cMenuDupesInfo::NewIndex(void)
+{
+  if (!Interface->Confirm(tr("Regenerate the index file?")))
+     return osContinue;
+  cString Message;
+  bool Queued = DupesRequestIndex(fileName, Message);
+  Skins.Message(Queued ? mtInfo : mtError, Message);
+  return osContinue;
 }
 
 eOSState cMenuDupesInfo::Edit(void)
@@ -784,6 +795,7 @@ eOSState cMenuDupesInfo::ProcessKey(eKeys Key)
                   return osContinue;
     case kInfo:
     case kOk:     return osBack;
+    case kRed:    return NewIndex();
     case kBlue:   return Edit();
     default: break;
     }
