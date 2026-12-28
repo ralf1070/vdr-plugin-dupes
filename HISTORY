@@ -1,6 +1,11 @@
 VDR Plugin 'dupes' Revision History
 -----------------------------------
 
+2026-12-28: Version 0.4.0
+
+- Recordings without a description are marked in the list and count as
+  the worse version; Replace keeps the description of the deleted one.
+
 2026-12-28: Version 0.3.0
 
 - Blue in the info of a recording opens VDR's menu "Edit recording", to
