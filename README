@@ -31,6 +31,15 @@ are compared on their own, and numbers of parts ("(2)"), sequels
 The index is built in a thread of its own whenever the list of
 recordings has changed, from what VDR already holds in memory.
 
+Font:
+-----
+The list marks a recording without a description with the symbol U+E01D
+(a text page, struck through) of the font VDRSymbols, version
+20100612-rm2 or later (https://github.com/ralf1070/vdrsymbols), if the
+font of the skin has it, and with ☒ (U+2612) if not. The plugin asks
+FontConfig which symbols the font has: after installing a new version of
+the font, run "fc-cache -f" and restart VDR.
+
 SVDRP commands:
 ---------------
   DUPES <recording> [ <max> ]   list the candidates for duplicates
