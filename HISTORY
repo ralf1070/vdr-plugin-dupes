@@ -1,6 +1,12 @@
 VDR Plugin 'dupes' Revision History
 -----------------------------------
 
+2026-12-28: Version 0.5.0
+
+- Red in the info of a recording has a new index file generated, which
+  also counts its errors anew: by the SVDRP default host if one is set.
+- SVDRP command GENINDEX.
+
 2026-12-28: Version 0.4.0
 
 - Recordings without a description are marked in the list and count as
