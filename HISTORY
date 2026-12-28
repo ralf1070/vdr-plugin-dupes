@@ -1,6 +1,12 @@
 VDR Plugin 'dupes' Revision History
 -----------------------------------
 
+2026-12-28: Version 0.1.1
+
+- Paths that don't fit into a line of the list of duplicates are shortened:
+  first the folders all recordings of the list share, then the middle of the
+  folders; the name of the recording stays whole.
+
 2026-12-27: Version 0.1.0
 
 - Index of all recordings, built in a thread of its own whenever the list of
