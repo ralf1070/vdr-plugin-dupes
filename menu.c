@@ -593,6 +593,20 @@ eOSState cMenuDupesList::Replace(void)
 eOSState cMenuDupesList::ProcessKey(eKeys Key)
 {
   eOSState state = cOsdMenu::ProcessKey(Key);
+  if (state == osUserRecRenamed || state == osUserRecMoved) {
+     if (cMenuDupesInfo *Info = dynamic_cast<cMenuDupesInfo *>(SubMenu())) {
+        if (Info->OldFileName() == fileName) {
+           oldFileName = fileName;
+           fileName = Info->FileName();
+           if (!LastList.empty())
+              LastList = fileName;
+           }
+        }
+     CloseSubMenu(false);
+     Set();
+     Display();
+     return osContinue;
+     }
   if (state == osUnknown) {
      cDupesItem *Item = dynamic_cast<cDupesItem *>(Get(Current()));
      switch (Key) {
@@ -637,10 +651,39 @@ cMenuDupesInfo::cMenuDupesInfo(const std::string &FileName)
 ,fileName(FileName)
 {
   SetMenuCategory(mcRecordingInfo);
+  editing = NULL;
+  SetHelp(NULL, NULL, NULL, tr("Button$Edit"));
+}
+
+eOSState cMenuDupesInfo::Edit(void)
+{
+  LOCK_RECORDINGS_READ;
+  editing = Recordings->GetByName(fileName.c_str());
+  if (!editing)
+     return osContinue;
+  return AddSubMenu(new cMenuRecordingEdit(editing));
+}
+
+void cMenuDupesInfo::Edited(void)
+{
+  // cRecording::ChangeName() keeps the object, so it is found by its address:
+  LOCK_RECORDINGS_READ;
+  for (const cRecording *Recording = Recordings->First(); Recording; Recording = Recordings->Next(Recording)) {
+      if (Recording == editing) {
+         oldFileName = fileName;
+         fileName = Recording->FileName();
+         break;
+         }
+      }
+  editing = NULL;
 }
 
 void cMenuDupesInfo::Display(void)
 {
+  if (HasSubMenu()) {
+     SubMenu()->Display();
+     return;
+     }
   cOsdMenu::Display();
   LOCK_RECORDINGS_READ;
   if (const cRecording *Recording = Recordings->GetByName(fileName.c_str())) {
@@ -652,6 +695,12 @@ void cMenuDupesInfo::Display(void)
 
 eOSState cMenuDupesInfo::ProcessKey(eKeys Key)
 {
+  if (HasSubMenu()) {
+     eOSState state = cOsdMenu::ProcessKey(Key);
+     if (state == osUserRecRenamed || state == osUserRecMoved)
+        Edited();
+     return state;
+     }
   switch (int(Key)) {
     case kUp|k_Repeat:
     case kUp:
@@ -666,6 +715,7 @@ eOSState cMenuDupesInfo::ProcessKey(eKeys Key)
                   return osContinue;
     case kInfo:
     case kOk:     return osBack;
+    case kBlue:   return Edit();
     default: break;
     }
   return cOsdMenu::ProcessKey(Key);

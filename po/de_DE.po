@@ -36,6 +36,9 @@ msgstr "Keine Dubletten gefunden"
 msgid "Recording info"
 msgstr "Aufzeichnung"
 
+msgid "Button$Edit"
+msgstr "Bearbeiten"
+
 msgid "Button$Delete"
 msgstr "Löschen"
 

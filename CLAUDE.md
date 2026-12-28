@@ -45,7 +45,8 @@ Raspberry Pi, with the recordings on a server and shared via NFS.
   + `MainThreadHook()` + `cRemote::CallPlugin("dupes")` reopen that list.
 - **Keys in the list** follow VDR's Recordings menu: Red play, Yellow
   delete, Blue replace (only if both are edited versions), Ok info. Green is
-  reserved for "duplicate yes/no".
+  reserved for "duplicate yes/no". In the info, Blue opens VDR's own menu
+  "Edit recording" (`cMenuRecordingEdit`, exported by `2.8.4-rm9`).
 
 ## Conventions
 
@@ -68,8 +69,9 @@ Raspberry Pi, with the recordings on a server and shared via NFS.
   line): always `dynamic_cast<cDupesItem *>`. A C-style cast crashed VDR
   (2026-12-27).
 - VDR 2.8: `cControl::Control(cMutexLock &)`; `cMenuRecording` is not
-  exported, `TimerStillRecording()` is static — the plugin refuses to touch
-  recordings that are in use instead.
+  exported (`cMenuRecordingEdit` only from `2.8.4-rm9` on),
+  `TimerStillRecording()` is static — the plugin refuses to touch recordings
+  that are in use instead.
 - Stopping a replay (`cControl::Shutdown()`) only from the main thread;
   SVDRP runs in its own thread, so `REPLACE` refuses replayed recordings.
 - `cRecording::IsInUse()` of a patched VDR (`2.8.4-rm5`+) also reports cuts

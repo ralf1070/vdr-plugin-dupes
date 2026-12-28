@@ -33,7 +33,7 @@ public:
 class cMenuDupesList : public cOsdMenu {
 private:
   std::string fileName;
-  std::string oldFileName; // where the recording was before it replaced another one
+  std::string oldFileName; // where the recording was before it was renamed or replaced another one
   bool edited;             // the recording at the top is an edited version
   bool topBusy;            // ... and is being recorded, cut, moved or copied
   int indexState;
@@ -53,10 +53,20 @@ public:
 class cMenuDupesInfo : public cOsdMenu {
 private:
   std::string fileName;
+  std::string oldFileName;
+  const cRecording *editing; // the recording in VDR's menu "Edit recording"
+  eOSState Edit(void);
+  void Edited(void);
 public:
   cMenuDupesInfo(const std::string &FileName);
+  const std::string &FileName(void) const { return fileName; }
+  const std::string &OldFileName(void) const { return oldFileName; }
+       ///< The file name the recording had before it was renamed or moved
+       ///< in the menu "Edit recording", or an empty string.
   virtual void Display(void) override;
   virtual eOSState ProcessKey(eKeys Key) override;
+       ///< Returns osUserRecRenamed or osUserRecMoved when the recording has
+       ///< been renamed or moved; FileName() is then its new file name.
   };
 
 cOsdMenu *DupesMainMenu(void);
