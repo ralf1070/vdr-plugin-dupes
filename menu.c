@@ -29,8 +29,10 @@
 static const int ListTabs[] = { 6, 5, 6, 10, 9 }; // the columns of a list before the path
 
 static std::string LastList;   // the list a recording was played from
+static bool LastListFromRecordings = false; // ... opened from VDR's recording info
 static std::string Played;     // the recording played from it
 static bool ReturnPending = false;
+static bool Returning = false; // the plugin is called to reopen LastList
 
 // --- cDupesStatus ----------------------------------------------------------
 
@@ -68,6 +70,7 @@ bool DupesReturnPending(void)
   cMutexLock MutexLock;
   if (ReturnPending && !cControl::Control(MutexLock)) {
      ReturnPending = false;
+     Returning = true;
      return true;
      }
   return false;
@@ -506,13 +509,13 @@ int cDupesRow::Compare(const cDupesRow &Row) const
   return entry->start > Row.entry->start ? 1 : entry->start < Row.entry->start ? -1 : 0;
 }
 
-cMenuDupesList::cMenuDupesList(const std::string &FileName, bool ReturnAfterReplay)
+cMenuDupesList::cMenuDupesList(const std::string &FileName, eDupesListOrigin Origin)
 :cOsdMenu(tr("Duplicates"), ListTabs[0], ListTabs[1], ListTabs[2], ListTabs[3], ListTabs[4])
 ,fileName(FileName)
 {
   edited = false;
   topBusy = false;
-  returnAfterReplay = ReturnAfterReplay;
+  origin = Origin;
   showDistinct = false;
   distinctLine = NULL;
   indexState = -1;
@@ -674,10 +677,8 @@ eOSState cMenuDupesList::Delete(void)
      Skins.Message(mtError, tr("Error while deleting recording!"));
      return osContinue;
      }
-  if (Item->Top()) {
-     LastList.clear();
-     return osBack;
-     }
+  if (Item->Top())
+     return Leave();
   Set();
   Display();
   return osContinue;
@@ -707,6 +708,15 @@ eOSState cMenuDupesList::Replace(void)
   Set();
   Display();
   return osContinue;
+}
+
+eOSState cMenuDupesList::Leave(void)
+{
+  LastList.clear();
+  if (origin != dloReplay)
+     return osBack;
+  cMenuRecordings::SetRecording(fileName.c_str());
+  return osRecordings;
 }
 
 eOSState cMenuDupesList::Decide(void)
@@ -771,10 +781,9 @@ eOSState cMenuDupesList::ProcessKey(eKeys Key)
        case kRed: if (Item) {
                      dsyslog("dupes: playing %s", Item->FileName().c_str());
                      cReplayControl::SetRecording(Item->FileName().c_str());
-                     if (returnAfterReplay) {
-                        LastList = fileName;
-                        Played = Item->FileName();
-                        }
+                     LastList = fileName;
+                     LastListFromRecordings = origin != dloDupes;
+                     Played = Item->FileName();
                      return osReplay;
                      }
                   break;
@@ -785,7 +794,7 @@ eOSState cMenuDupesList::ProcessKey(eKeys Key)
        }
      }
   else if (state == osBack)
-     LastList.clear();
+     return Leave();
   if (!HasSubMenu()) {
      bool Changed = DupesIndexer.State() != indexState || RecordingsHandler.StateChanged(handlerState);
      if (cRecordings::GetRecordingsRead(recordingsStateKey)) {
@@ -894,6 +903,13 @@ eOSState cMenuDupesInfo::ProcessKey(eKeys Key)
 
 cOsdMenu *DupesMainMenu(void)
 {
+  bool Return = Returning;
+  Returning = false;
+  if (LastListFromRecordings && !LastList.empty()) {
+     if (Return)
+        return new cMenuDupesList(LastList, dloReplay);
+     LastList.clear(); // opened from the main menu, so the plugin's folders
+     }
   cMenuDupesFolder *Menu = new cMenuDupesFolder("");
   if (LastList.empty())
      return Menu;
