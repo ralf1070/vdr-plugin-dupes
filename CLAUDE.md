@@ -8,7 +8,8 @@ Raspberry Pi, with the recordings on a server and shared via NFS.
 
 | File | What |
 |---|---|
-| `dupes.c` | plugin class, SVDRP (`DUPES`, `REPLACE`, `GENINDEX`, `DECIDE`, `DECISIONS`, `STAT`, `BENCH`), `MainThreadHook()` |
+| `dupes.c` | plugin class, SVDRP (`DUPES`, `REPLACE`, `GENINDEX`, `DECIDE`, `DECISIONS`, `STAT`, `BENCH`), `MainThreadHook()`, `Service()` for VDR's recording info |
+| `setup.c/.h` | `cDupesSetup` (`InfoKey`), its setup page |
 | `index.c/.h` | `cDupesIndex` (entries, words, features, score), `cDupesIndexer` (thread) |
 | `decisions.c/.h` | `cDupesDecisions` (the user's decisions, file `decisions.conf`), `DupesDecide()` sends them to the default SVDRP host |
 | `genindex.c/.h` | `cDupesIndexGenerator` (thread, queue): new index files with `GenerateIndex()`; `DupesRequestIndex()` asks the default SVDRP host |
@@ -51,6 +52,15 @@ Raspberry Pi, with the recordings on a server and shared via NFS.
   duplicate → undecided. In the info, Blue opens VDR's own menu
   "Edit recording" (`cMenuRecordingEdit`, exported by `2.8.4-rm9`), Red
   has a new index file generated, which also counts the errors anew.
+- **From VDR's own recording info**: a color key (setup `InfoKey`, 0 none,
+  1 red … 4 blue, default 3 yellow, which VDR leaves free there) opens the
+  list of the recording, labelled "Duplicates (n)". VDR asks plugins for
+  its color keys through the service `RecordingInfoKey-v1.0` (`::Button`
+  for the text, `::Action` when pressed; VDR's `PLUGINS.html`), added by
+  the vdr branch `feature/recording-info-keys` (`2.8.4-rm11`). dupes
+  defines its own copy of the data structure, as services do, so it
+  compiles without that patch; the key is then never offered. Without
+  candidates dupes doesn't take the key, so VDR's own action stays.
 - **New index files** belong to the VDR that owns the recordings: with a
   default SVDRP host set, Red sends `PLUG dupes GENINDEX <path relative to
   the video directory>` there, else it queues the recording here. So dupes
@@ -119,6 +129,8 @@ Raspberry Pi, with the recordings on a server and shared via NFS.
   sub-menus: 0.6.0 used `osUser1` for the line of hidden candidates, so a
   rename from the list's info showed them instead. Recognize own lines by
   their item, not by a state.
+- The text a service hands to VDR must outlive the call (`static`):
+  `cMenuRecording` copies it only after `Service()` has returned.
 
 ## Testing
 
@@ -126,7 +138,7 @@ No OSD in the rig; menus are driven with `svdrpsend HITK`, the plugin opened
 with a key macro (`User1 @dupes` in `keymacros.conf`).
 
 1. **Image** `vdrcuttest`: put a VDR source tree (`git archive` of the vdr
-   repo's current tag, at least `2.8.4-rm9`) into `tools/rig/src`, then
+   repo's current tag, at least `2.8.4-rm11`) into `tools/rig/src`, then
    `docker build -t vdrcuttest tools/rig`. `dummydev` is an output device
    that swallows everything.
 2. **Data**: `tools/fetch-data.sh HOST /srv/vdr/video DATADIR` (read only;
@@ -147,6 +159,10 @@ with a key macro (`User1 @dupes` in `keymacros.conf`).
    containers (`decisionvdr.sh`), Green on the client, hidden candidates,
    a decision made on the server, the file after a restart. The plugin's
    menu opens a moment after the key macro; keys sent before are lost.
+   `infokeytest.sh` (needs an image with `2.8.4-rm11`): the key in VDR's
+   recording info for each setting of `InfoKey`. VDR's recordings menu
+   opens in the folder it was left in, so the test starts vdr anew for
+   each case.
 5. **Analysis** of the scoring: `evaluate.py`, `gray.py`, `neu.py`;
    `learn.py` learns the weights of the features (automatic labels from the
    archive structure proved too noisy — it needs decisions of the user).

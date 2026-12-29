@@ -69,4 +69,15 @@ plugin too), else by this VDR. Each line holds a decision on two
 recordings, with what the plugin knew about them at the time, so that the
 decisions can later be used to improve the comparison.
 
+From VDR's recording info:
+--------------------------
+With a VDR that offers its color keys in the menu "Recording info" to
+plugins (service "RecordingInfoKey-v1.0", a patch for VDR), a key there
+opens the list of duplicates of the recording, labelled with their
+number. Which key is set up in the plugin's setup ("Key in the recording
+info"): none, red, green, yellow (the default, VDR doesn't use it there)
+or blue; the key replaces what VDR does with it. A recording without
+duplicates leaves the key to VDR. Without the patch the plugin works as
+before.
+
 tools/prototype.py is the prototype the comparison was developed with.

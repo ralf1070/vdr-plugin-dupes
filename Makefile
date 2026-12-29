@@ -57,7 +57,7 @@ DEFINES += -DPLUGIN_NAME_I18N='"$(PLUGIN)"'
 
 ### The object files (add further files here):
 
-OBJS = $(PLUGIN).o decisions.o genindex.o index.o menu.o text.o
+OBJS = $(PLUGIN).o decisions.o genindex.o index.o menu.o setup.o text.o
 
 ### The main target:
 

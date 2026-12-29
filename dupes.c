@@ -11,6 +11,7 @@
 #include "genindex.h"
 #include "index.h"
 #include "menu.h"
+#include "setup.h"
 
 static const char *VERSION        = "0.6.0";
 static const char *DESCRIPTION    = trNOOP("Find duplicates of recordings");
@@ -34,6 +35,9 @@ public:
   virtual void MainThreadHook(void) override;
   virtual const char *MainMenuEntry(void) override { return tr(MAINMENUENTRY); }
   virtual cOsdObject *MainMenuAction(void) override { return DupesMainMenu(); }
+  virtual cMenuSetupPage *SetupMenu(void) override { return new cMenuSetupDupes; }
+  virtual bool SetupParse(const char *Name, const char *Value) override { return DupesSetup.Parse(Name, Value); }
+  virtual bool Service(const char *Id, void *Data = NULL) override;
   virtual const char **SVDRPHelpPages(void) override;
   virtual cString SVDRPCommand(const char *Command, const char *Option, int &ReplyCode) override;
   };
@@ -59,6 +63,42 @@ void cPluginDupes::Stop(void)
   DupesStopStatus();
   DupesIndexGenerator.Stop();
   DupesIndexer.Stop();
+}
+
+// the service of VDR's "Recording info" menu, see VDR's PLUGINS.html (needs a patched VDR):
+struct RecordingInfoKey_v1_0 {
+  const cRecording *recording;
+  eKeys key;
+  const char *text;
+  cOsdMenu *menu;
+  };
+
+bool cPluginDupes::Service(const char *Id, void *Data)
+{
+  if (strcmp(Id, "RecordingInfoKey-v1.0::Button") == 0) {
+     if (!Data)
+        return true;
+     RecordingInfoKey_v1_0 *Key = (RecordingInfoKey_v1_0 *)Data;
+     if (!DupesSetup.infoKey || Key->key != kRed + DupesSetup.infoKey - 1)
+        return false;
+     std::shared_ptr<cDupesIndex> Index = DupesIndexer.Index();
+     int i = Index ? Index->Find(Key->recording->FileName()) : -1;
+     if (i < 0 || Index->CandidateCount(i) == 0)
+        return false;
+     static cString Text;
+     int Count = Index->CandidateCount(i);
+     Text = Count > 0 ? cString::sprintf("%s (%d)", tr("Duplicates"), Count) : cString::sprintf("%s (…)", tr("Duplicates"));
+     Key->text = Text;
+     return true;
+     }
+  if (strcmp(Id, "RecordingInfoKey-v1.0::Action") == 0) {
+     if (!Data)
+        return true;
+     RecordingInfoKey_v1_0 *Key = (RecordingInfoKey_v1_0 *)Data;
+     Key->menu = new cMenuDupesList(Key->recording->FileName());
+     return true;
+     }
+  return false;
 }
 
 void cPluginDupes::MainThreadHook(void)

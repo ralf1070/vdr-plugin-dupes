@@ -110,3 +110,21 @@ msgstr "nein"
 #, c-format
 msgid "%d hidden as no duplicates"
 msgstr "%d als keine Dublette ausgeblendet"
+
+msgid "Key$none"
+msgstr "keine"
+
+msgid "Key$Red"
+msgstr "Rot"
+
+msgid "Key$Green"
+msgstr "Grün"
+
+msgid "Key$Yellow"
+msgstr "Gelb"
+
+msgid "Key$Blue"
+msgstr "Blau"
+
+msgid "Key in the recording info"
+msgstr "Taste in der Aufzeichnungs-Info"
