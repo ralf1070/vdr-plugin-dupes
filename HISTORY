@@ -1,6 +1,13 @@
 VDR Plugin 'dupes' Revision History
 -----------------------------------
 
+2026-12-29: Version 0.6.0
+
+- Green in the list decides whether a candidate is a duplicate; those
+  decided to be none are hidden. Replace decides they are duplicates.
+- The decisions are kept by the SVDRP default host if one is set.
+- SVDRP commands DECIDE and DECISIONS.
+
 2026-12-28: Version 0.5.0
 
 - Red in the info of a recording has a new index file generated, which
