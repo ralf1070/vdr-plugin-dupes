@@ -127,9 +127,10 @@ public:
        ///< threads use the index.
   void SummarizeKeys(const std::string &KeyA, const std::string &KeyB) const;
        ///< Counts the candidates of the recordings with the given keys again.
-  void TakeSummaries(const cDupesIndex &Index);
+  void TakeSummaries(const cDupesIndex &Index, std::vector<int> &New);
        ///< Takes the counts of the recordings that are also in the given Index, so
-       ///< that they are shown until they are counted again.
+       ///< that they are shown until they are counted again, and stores the
+       ///< others in New.
   int CandidateCount(int Index) const { return counts[Index]; }
        ///< Returns how many candidates of the recording at Index reach
        ///< SCORETHRESHOLD, or -1 if they haven't been counted yet.

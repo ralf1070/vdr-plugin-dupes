@@ -33,7 +33,7 @@ public:
   virtual bool Start(void) override;
   virtual void Stop(void) override;
   virtual void MainThreadHook(void) override;
-  virtual const char *MainMenuEntry(void) override { return tr(MAINMENUENTRY); }
+  virtual const char *MainMenuEntry(void) override { return DupesSetup.MainMenuEntry() ? tr(MAINMENUENTRY) : NULL; }
   virtual cOsdObject *MainMenuAction(void) override { return DupesMainMenu(); }
   virtual cMenuSetupPage *SetupMenu(void) override { return new cMenuSetupDupes; }
   virtual bool SetupParse(const char *Name, const char *Value) override { return DupesSetup.Parse(Name, Value); }

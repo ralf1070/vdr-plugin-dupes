@@ -80,4 +80,12 @@ or blue; the key replaces what VDR does with it. A recording without
 duplicates leaves the key to VDR. Without the patch the plugin works as
 before.
 
+With a key set up, "Show in main menu" can take the plugin's entry out
+of VDR's main menu. Only do that with the patch. The folders with all
+duplicates and the new index stay at hand through a key macro
+("@dupes" in keymacros.conf).
+
+A new recording, or a new cut, is counted within seconds after this VDR
+knows it.
+
 tools/prototype.py is the prototype the comparison was developed with.

@@ -20,7 +20,8 @@
 #define NAMEMAXCOUNT       5     // a name (title and short text) of more recordings names no episode
 #define SERIESMINSIZE      5     // folders with fewer recordings have no series words
 #define SERIESSHARE        0.15  // words in more than this share of a folder belong to the series
-#define QUIETTIME          10000 // ms without changes to the recordings before the index is rebuilt
+#define QUIETTIME          3000  // ms without changes to the recordings' texts before the index is rebuilt
+#define DETAILSTIME        60000 // ms until the index is rebuilt when only lengths, errors or resolutions have changed
 #define FETCHRETRY         60000 // ms until the decisions are fetched again after a failure
 
 cDupesIndexer DupesIndexer;
@@ -255,7 +256,7 @@ void cDupesIndex::Build(void)
       }
 }
 
-void cDupesIndex::TakeSummaries(const cDupesIndex &Index)
+void cDupesIndex::TakeSummaries(const cDupesIndex &Index, std::vector<int> &New)
 {
   for (size_t i = 0; i < entries.size(); i++) {
       int Old = Index.Find(entries[i].fileName.c_str());
@@ -263,6 +264,8 @@ void cDupesIndex::TakeSummaries(const cDupesIndex &Index)
          counts[i] = Index.CandidateCount(Old);
          bests[i] = Index.BestScore(Old);
          }
+      else
+         New.push_back(i);
       }
 }
 
@@ -493,6 +496,65 @@ void cDupesIndex::Significant(int Index, int Max, std::vector<std::string> &Word
       Words.push_back(words[e.ranked[t].first]);
 }
 
+// --- cDupesSignature -------------------------------------------------------
+
+enum eDupesChange { dcNone, dcDetails, dcTexts };
+
+class cDupesSignature {
+private:
+  uint64_t texts;          // of the file names and texts, which the candidates depend on
+  uint64_t details;        // of the lengths, errors and resolutions, which are only shown
+public:
+  cDupesSignature(void) { texts = details = 0; }
+  cDupesSignature(const cRecordings *Recordings);
+       ///< Must be called with the recordings locked.
+  eDupesChange Compare(const cDupesSignature &Signature) const;
+  };
+
+static uint64_t Mix(uint64_t Hash, uint8_t Byte)
+{
+  return (Hash ^ Byte) * 1099511628211ULL; // FNV-1a, 64 bit
+}
+
+static uint64_t MixNumber(uint64_t Hash, int64_t Number)
+{
+  for (int i = 0; i < 8; i++)
+      Hash = Mix(Hash, uint8_t(Number >> (8 * i)));
+  return Hash;
+}
+
+static uint64_t MixText(uint64_t Hash, const char *Text)
+{
+  for (; Text && *Text; Text++)
+      Hash = Mix(Hash, uint8_t(*Text));
+  return Mix(Hash, uint8_t(0));
+}
+
+cDupesSignature::cDupesSignature(const cRecordings *Recordings)
+{
+  texts = details = 0;
+  for (const cRecording *Recording = Recordings->First(); Recording; Recording = Recordings->Next(Recording)) {
+      uint64_t t = MixText(14695981039346656037ULL, Recording->FileName());
+      uint64_t d = MixNumber(t, Recording->NumFrames());
+      if (const cRecordingInfo *Info = Recording->Info()) {
+         t = MixText(MixText(MixText(t, Info->Title()), Info->ShortText()), Info->Description());
+         d = MixNumber(MixNumber(MixNumber(d, Info->Errors()), Info->FrameHeight()), int64_t(Info->FramesPerSecond() * 1000));
+         }
+      // sums, so that the order of the list doesn't matter:
+      texts += t;
+      details += d;
+      }
+}
+
+eDupesChange cDupesSignature::Compare(const cDupesSignature &Signature) const
+{
+  if (texts != Signature.texts)
+     return dcTexts;
+  if (details != Signature.details)
+     return dcDetails;
+  return dcNone;
+}
+
 // --- cDupesIndexer ---------------------------------------------------------
 
 cDupesIndexer::cDupesIndexer(void)
@@ -523,41 +585,63 @@ std::shared_ptr<cDupesIndex> cDupesIndexer::Index(void)
 void cDupesIndexer::Action(void)
 {
   cStateKey StateKey;
+  cDupesSignature Seen;    // of the recordings when they were last looked at
   cTimeMs Quiet;
   cTimeMs FetchRetry;
-  bool Pending = false;
+  bool Pending = false;    // the index needs to be rebuilt...
+  bool Urgent = false;     // ...because texts have changed, not only details
+  bool Recount = true;     // the counts of all recordings are outdated
   bool Fetched = false;
+  auto Changed = [&](int Timeout) {
+    eDupesChange Change = dcNone;
+    if (const cRecordings *Recordings = cRecordings::GetRecordingsRead(StateKey, Timeout)) {
+       cDupesSignature Signature(Recordings);
+       StateKey.Remove();
+       Change = Signature.Compare(Seen);
+       Seen = Signature;
+       }
+    if (Change == dcTexts) {
+       Urgent = Recount = true;
+       Quiet.Set(QUIETTIME);
+       }
+    else if (Change == dcDetails && (Urgent || !Pending))
+       Quiet.Set(Urgent ? QUIETTIME : DETAILSTIME);
+    if (Change != dcNone)
+       Pending = true;
+    return Change;
+    };
   while (Running()) {
-        if (cRecordings::GetRecordingsRead(StateKey, 100)) {
-           StateKey.Remove();
-           Pending = true;
-           Quiet.Set(QUIETTIME);
-           }
+        Changed(100);
         if (!Fetched && !Pending && *Setup.SVDRPDefaultHost && FetchRetry.TimedOut()) {
            int DecisionsState = DupesDecisions.State();
            Fetched = DupesDecisions.Fetch(Setup.SVDRPDefaultHost);
            FetchRetry.Set(FETCHRETRY);
            if (DupesDecisions.State() != DecisionsState) {
-              Pending = true;
+              Pending = Recount = true;
               Quiet.Set(0);
               }
            }
         if (Pending && Quiet.TimedOut()) {
-           Pending = false;
+           Pending = Urgent = false;
            if (*Setup.SVDRPDefaultHost) {
+              int DecisionsState = DupesDecisions.State();
               Fetched = DupesDecisions.Fetch(Setup.SVDRPDefaultHost);
               FetchRetry.Set(FETCHRETRY);
+              if (DupesDecisions.State() != DecisionsState)
+                 Recount = true;
               }
            cTimeMs Time;
            std::shared_ptr<cDupesIndex> NewIndex(new cDupesIndex);
            {
              LOCK_RECORDINGS_READ;
+             Seen = cDupesSignature(Recordings);
              for (const cRecording *Recording = Recordings->First(); Recording; Recording = Recordings->Next(Recording))
                  NewIndex->Add(Recording);
            }
            NewIndex->Build();
+           std::vector<int> New;
            if (std::shared_ptr<cDupesIndex> OldIndex = Index())
-              NewIndex->TakeSummaries(*OldIndex);
+              NewIndex->TakeSummaries(*OldIndex, New);
            {
              cMutexLock MutexLock(&mutex);
              index = NewIndex;
@@ -565,21 +649,43 @@ void cDupesIndexer::Action(void)
            buildTime = Time.Elapsed();
            state++;
            isyslog("dupes: indexed %d recordings with %d words in %d ms", NewIndex->Count(), NewIndex->Words(), int(buildTime));
-           // count the candidates of each recording, unless the recordings change again:
+           // count the candidates of new recordings and of their candidates first:
            Time.Set();
            int n = NewIndex->Count();
+           std::vector<bool> Counted(n, false);
+           std::vector<cDupesCandidate> List;
+           for (size_t k = 0; k < New.size() && Running(); k++) {
+               NewIndex->Summarize(New[k]);
+               Counted[New[k]] = true;
+               NewIndex->Candidates(New[k], n, List);
+               for (size_t c = 0; c < List.size() && List[c].score >= SCORETHRESHOLD; c++) {
+                   if (!Counted[List[c].index]) {
+                      NewIndex->Summarize(List[c].index);
+                      Counted[List[c].index] = true;
+                      }
+                   }
+               }
+           if (!New.empty()) {
+              state++;
+              isyslog("dupes: counted the candidates of %d new recordings in %d ms", int(New.size()), int(Time.Elapsed()));
+              }
+           // then those of the others, unless the texts change again:
+           Time.Set();
+           int Summarized = 0;
            int i = 0;
            for (; i < n && Running(); i++) {
+               if (Counted[i] || !Recount && NewIndex->CandidateCount(i) >= 0)
+                  continue;
                NewIndex->Summarize(i);
-               if (i % 500 == 499 && cRecordings::GetRecordingsRead(StateKey, 10)) {
-                  StateKey.Remove();
-                  Pending = true;
-                  Quiet.Set(QUIETTIME);
+               if (++Summarized % 500 == 0 && Changed(10) == dcTexts)
                   break;
-                  }
                }
-           state++;
-           isyslog("dupes: counted the candidates of %d of %d recordings in %d ms", i, n, int(Time.Elapsed()));
+           if (i == n)
+              Recount = false;
+           if (Summarized) {
+              state++;
+              isyslog("dupes: counted the candidates of %d of %d recordings in %d ms", Summarized, n, int(Time.Elapsed()));
+              }
            }
         wait.Wait(1000);
         }

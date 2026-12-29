@@ -128,3 +128,6 @@ msgstr "Blau"
 
 msgid "Key in the recording info"
 msgstr "Taste in der Aufzeichnungs-Info"
+
+msgid "Show in main menu"
+msgstr "Im Hauptmenü zeigen"

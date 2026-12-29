@@ -9,7 +9,7 @@ Raspberry Pi, with the recordings on a server and shared via NFS.
 | File | What |
 |---|---|
 | `dupes.c` | plugin class, SVDRP (`DUPES`, `REPLACE`, `GENINDEX`, `DECIDE`, `DECISIONS`, `STAT`, `BENCH`), `MainThreadHook()`, `Service()` for VDR's recording info |
-| `setup.c/.h` | `cDupesSetup` (`InfoKey`), its setup page |
+| `setup.c/.h` | `cDupesSetup` (`InfoKey`, `MainMenu`), its setup page |
 | `index.c/.h` | `cDupesIndex` (entries, words, features, score), `cDupesIndexer` (thread) |
 | `decisions.c/.h` | `cDupesDecisions` (the user's decisions, file `decisions.conf`), `DupesDecide()` sends them to the default SVDRP host |
 | `genindex.c/.h` | `cDupesIndexGenerator` (thread, queue): new index files with `GenerateIndex()`; `DupesRequestIndex()` asks the default SVDRP host |
@@ -20,8 +20,14 @@ Raspberry Pi, with the recordings on a server and shared via NFS.
 
 ## How it works
 
-- **Index**: `cDupesIndexer` rebuilds it when the recordings list has been
-  quiet for 10 s. `Add()` copies the texts under `LOCK_RECORDINGS_READ`;
+- **Index**: `cDupesIndexer` rebuilds it when the file names or texts of
+  the recordings have changed and then stayed the same for 3 s, and at
+  most once a minute when only lengths, errors or resolutions have
+  changed. Whether something changed is told by `cDupesSignature`, sums of
+  hashes over all recordings: VDR changes the state of the recordings list
+  for marks, resume and every recording a scan of the video directory
+  reads again (on the Pi over NFS about 50 s each), so the state alone
+  kept the index from being built for minutes. `Add()` copies the texts under `LOCK_RECORDINGS_READ`;
   `Build()` runs without any lock. TF-IDF over title (x3), short text (x2),
   description (x1); words in more than 3 % of all recordings are ignored;
   words in more than 15 % of a folder's recordings (folders with >= 5) are
@@ -33,9 +39,12 @@ Raspberry Pi, with the recordings on a server and shared via NFS.
   title Jaccard, sequel number, part number, production year. `HandScore()`
   combines them — the numbers there are hand-tuned against real data; keep
   features and combination apart, the combination is meant to be learned.
-- **Counts** for the folder view: computed in the indexer thread after each
-  build (Pi: ~66 s for ~14 000 recordings), taken over from the previous
-  index meanwhile.
+- **Counts** for the folder view and the key in VDR's recording info:
+  computed in the indexer thread after each build, taken over from the
+  previous index meanwhile. Recordings that are new to the index and
+  their candidates come first (milliseconds), then all others (Pi: ~66 s
+  for ~14 000 recordings) if texts or decisions have changed, else only
+  those not counted yet. A change of texts breaks off that pass.
 - **Threads**: the index never changes once built (`Candidates()` and
   `Features()` are `const`; series words are precomputed). It is handed out
   as `std::shared_ptr` (`DupesIndexer.Index()`); the mutex only guards the
@@ -166,7 +175,9 @@ with a key macro (`User1 @dupes` in `keymacros.conf`).
    `infokeytest.sh` (needs an image with `2.8.4-rm11`): the key in VDR's
    recording info for each setting of `InfoKey`. VDR's recordings menu
    opens in the folder it was left in, so the test starts vdr anew for
-   each case.
+   each case. `newtest.sh`: a scan that finds nothing new builds no
+   index, a new edited version is counted within seconds, and with
+   `MainMenu = 0` the key macro still opens the plugin.
 5. **Analysis** of the scoring: `evaluate.py`, `gray.py`, `neu.py`;
    `learn.py` learns the weights of the features (automatic labels from the
    archive structure proved too noisy — it needs decisions of the user).
