@@ -1,6 +1,13 @@
 VDR Plugin 'dupes' Revision History
 -----------------------------------
 
+2026-12-29: Version 0.7.0
+
+- A color key in VDR's recording info opens the list of duplicates
+  (needs a VDR with the service RecordingInfoKey-v1.0; key in the setup).
+- Fixed: renaming a recording from the info of a list showed the hidden
+  candidates instead.
+
 2026-12-29: Version 0.6.0
 
 - Green in the list decides whether a candidate is a duplicate; those
