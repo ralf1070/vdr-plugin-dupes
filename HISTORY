@@ -1,6 +1,11 @@
 VDR Plugin 'dupes' Revision History
 -----------------------------------
 
+2026-12-29: Version 0.7.1
+
+- A replay from a list opened in VDR's recording info returns to VDR's
+  recordings menu, not to the plugin's menu.
+
 2026-12-29: Version 0.7.0
 
 - A color key in VDR's recording info opens the list of duplicates
