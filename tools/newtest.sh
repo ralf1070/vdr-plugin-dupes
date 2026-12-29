@@ -1,7 +1,8 @@
 #!/bin/bash
 # In the test container: a scan of the video directory that finds nothing
 # new leaves the index alone; a new recording is counted first, within
-# seconds; with "MainMenu = 0" the key macro still opens the plugin.
+# seconds, even while another one is still being recorded and grows; with
+# "MainMenu = 0" the key macro still opens the plugin.
 set -eu
 
 CFG="/tmp/cfg"
@@ -36,6 +37,19 @@ function waitFor() {
     echo "$((SECONDS - START)) s"
 }
 
+# Lets the recording in DIR grow for SECONDS as if it was being recorded.
+function grow() {
+    local DIR="$1"
+    local SECONDS_LEFT="$2"
+    touch "${DIR}/.timer"
+    while [ "${SECONDS_LEFT}" -gt 0 ]; do
+        head -c 8000 /dev/zero >> "${DIR}/index"
+        sleep 1
+        SECONDS_LEFT=$((SECONDS_LEFT - 1))
+    done
+    rm -f "${DIR}/.timer"
+}
+
 function report() {
     grep -E "dupes: (indexed|counted|list)" /tmp/log \
             | tail -n "$1" | sed "s/.*vdr: //"
@@ -65,14 +79,17 @@ waitFor "scanner thread ended" 1 120 > /dev/null
 sleep 10
 echo "new indexes: $(($(grep -c "dupes: indexed" /tmp/log) - INDEXED))"
 
-echo "-- a new edited version, from the scan on:"
+echo "-- a new edited version while another recording grows:"
+grow "${VIDEO}/${SRC}/${REC}" 60 &
+sleep 2
 SCANS="$(grep -c "scanner thread ended" /tmp/log)"
 mkdir -p "${VIDEO}/${NEW}"
 cp -a "${VIDEO}/${SRC}/${REC}" "${VIDEO}/${NEW}/${REC}"
 touch "${VIDEO}/.update"
+waitFor "new recordings" 0 90 > /dev/null
 waitFor "scanner thread ended" "${SCANS}" 120 > /dev/null
-echo "counted after $(waitFor "new recordings" 0 60)"
-report 3
+grep -E "scanner thread|dupes: (indexed|counted|the file)" /tmp/log \
+        | tail -n 6 | sed -E "s/^... .. (..:..:..).*vdr: /\1 /"
 svdrpsend PLUG dupes DUPES "${NEW}/${REC}" 3 | grep -E "^900" \
         | cut -c1-100
 

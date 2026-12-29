@@ -27,7 +27,9 @@ Raspberry Pi, with the recordings on a server and shared via NFS.
   hashes over all recordings: VDR changes the state of the recordings list
   for marks, resume and every recording a scan of the video directory
   reads again (on the Pi over NFS about 50 s each), so the state alone
-  kept the index from being built for minutes. `Add()` copies the texts under `LOCK_RECORDINGS_READ`;
+  kept the index from being built for minutes. Changed details don't
+  postpone a rebuild that changed texts have already asked for. A change
+  of texts is logged at debug level. `Add()` copies the texts under `LOCK_RECORDINGS_READ`;
   `Build()` runs without any lock. TF-IDF over title (x3), short text (x2),
   description (x1); words in more than 3 % of all recordings are ignored;
   words in more than 15 % of a folder's recordings (folders with >= 5) are
@@ -176,8 +178,10 @@ with a key macro (`User1 @dupes` in `keymacros.conf`).
    recording info for each setting of `InfoKey`. VDR's recordings menu
    opens in the folder it was left in, so the test starts vdr anew for
    each case. `newtest.sh`: a scan that finds nothing new builds no
-   index, a new edited version is counted within seconds, and with
-   `MainMenu = 0` the key macro still opens the plugin.
+   index, a new edited version is counted within seconds while another
+   recording grows (`.timer`), and with `MainMenu = 0` the key macro
+   still opens the plugin. The rig's scan takes only about 2 s, so it
+   can't show whether a long scan (Pi: ~50 s) holds up the index.
 5. **Analysis** of the scoring: `evaluate.py`, `gray.py`, `neu.py`;
    `learn.py` learns the weights of the features (automatic labels from the
    archive structure proved too noisy — it needs decisions of the user).

@@ -588,8 +588,7 @@ void cDupesIndexer::Action(void)
   cDupesSignature Seen;    // of the recordings when they were last looked at
   cTimeMs Quiet;
   cTimeMs FetchRetry;
-  bool Pending = false;    // the index needs to be rebuilt...
-  bool Urgent = false;     // ...because texts have changed, not only details
+  bool Pending = false;    // the index needs to be rebuilt
   bool Recount = true;     // the counts of all recordings are outdated
   bool Fetched = false;
   auto Changed = [&](int Timeout) {
@@ -601,11 +600,12 @@ void cDupesIndexer::Action(void)
        Seen = Signature;
        }
     if (Change == dcTexts) {
-       Urgent = Recount = true;
+       dsyslog("dupes: the file names or texts of the recordings have changed");
+       Recount = true;
        Quiet.Set(QUIETTIME);
        }
-    else if (Change == dcDetails && (Urgent || !Pending))
-       Quiet.Set(Urgent ? QUIETTIME : DETAILSTIME);
+    else if (Change == dcDetails && !Pending)
+       Quiet.Set(DETAILSTIME);
     if (Change != dcNone)
        Pending = true;
     return Change;
@@ -622,7 +622,7 @@ void cDupesIndexer::Action(void)
               }
            }
         if (Pending && Quiet.TimedOut()) {
-           Pending = Urgent = false;
+           Pending = false;
            if (*Setup.SVDRPDefaultHost) {
               int DecisionsState = DupesDecisions.State();
               Fetched = DupesDecisions.Fetch(Setup.SVDRPDefaultHost);
