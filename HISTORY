@@ -1,6 +1,10 @@
 VDR Plugin 'dupes' Revision History
 -----------------------------------
 
+2026-12-29: Version 0.8.2
+
+- Changed error counts are shown within seconds again.
+
 2026-12-29: Version 0.8.1
 
 - Recordings still being recorded no longer delay counting a new one.
