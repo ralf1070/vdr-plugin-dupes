@@ -114,6 +114,11 @@ Raspberry Pi, with the recordings on a server and shared via NFS.
 - `cFont::FontName()` of a FreeType font is the font's file name, not its
   family name (`cFont::CreateFont()` passes the file).
 - Some recording names are not valid UTF-8; macOS can't unpack them.
+- `osUser1` … `osUser4` are taken by VDR (`osUserRecRenamed`,
+  `osUserRecMoved`, … in `menu.h`) and pass through the list from
+  sub-menus: 0.6.0 used `osUser1` for the line of hidden candidates, so a
+  rename from the list's info showed them instead. Recognize own lines by
+  their item, not by a state.
 
 ## Testing
 

@@ -513,6 +513,7 @@ cMenuDupesList::cMenuDupesList(const std::string &FileName)
   edited = false;
   topBusy = false;
   showDistinct = false;
+  distinctLine = NULL;
   indexState = -1;
   helpCurrent = -2;
   handlerState = 0;
@@ -545,6 +546,7 @@ void cMenuDupesList::Set(void)
   if (cDupesItem *Item = dynamic_cast<cDupesItem *>(Get(Current())))
      Selected = Item->FileName();
   Clear();
+  distinctLine = NULL;
   helpCurrent = -2;
   if (cRecordings::GetRecordingsRead(recordingsStateKey))
      recordingsStateKey.Remove();
@@ -648,7 +650,7 @@ void cMenuDupesList::Set(void)
   if (Hidden) {
      if (Rows.size() > 1)
         Add(new cOsdItem("", osUnknown, false));
-     Add(new cOsdItem(cString::sprintf(tr("%d hidden as no duplicates"), Hidden), osUser1));
+     Add(distinctLine = new cOsdItem(cString::sprintf(tr("%d hidden as no duplicates"), Hidden)));
      }
   else if (Rows.size() == 1)
      Add(new cOsdItem(tr("No duplicates found"), osUnknown, false));
@@ -739,12 +741,6 @@ eOSState cMenuDupesList::Decide(void)
 eOSState cMenuDupesList::ProcessKey(eKeys Key)
 {
   eOSState state = cOsdMenu::ProcessKey(Key);
-  if (state == osUser1) { // the line with the number of hidden candidates
-     showDistinct = true;
-     Set();
-     Display();
-     return osContinue;
-     }
   if (state == osUserRecRenamed || state == osUserRecMoved) {
      if (cMenuDupesInfo *Info = dynamic_cast<cMenuDupesInfo *>(SubMenu())) {
         if (Info->OldFileName() == fileName) {
@@ -764,6 +760,12 @@ eOSState cMenuDupesList::ProcessKey(eKeys Key)
      switch (Key) {
        case kOk:  if (Item)
                      return AddSubMenu(new cMenuDupesInfo(Item->FileName()));
+                  if (distinctLine && Get(Current()) == distinctLine) {
+                     showDistinct = true;
+                     Set();
+                     Display();
+                     return osContinue;
+                     }
                   break;
        case kRed: if (Item) {
                      dsyslog("dupes: playing %s", Item->FileName().c_str());

@@ -38,6 +38,7 @@ private:
   bool edited;             // the recording at the top is an edited version
   bool topBusy;            // ... and is being recorded, cut, moved or copied
   bool showDistinct;       // show the candidates decided to be no duplicates
+  cOsdItem *distinctLine;  // the line telling how many of them are hidden
   std::set<std::string> revealed; // candidates decided to be no duplicates in this list, which stay visible
   int indexState;
   int handlerState;
