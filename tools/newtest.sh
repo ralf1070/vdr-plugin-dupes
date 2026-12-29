@@ -1,8 +1,9 @@
 #!/bin/bash
 # In the test container: a scan of the video directory that finds nothing
 # new leaves the index alone; a new recording is counted first, within
-# seconds, even while another one is still being recorded and grows; with
-# "MainMenu = 0" the key macro still opens the plugin.
+# seconds, even while another one is still being recorded and grows; a
+# changed error count is shown within seconds; with "MainMenu = 0" the key
+# macro still opens the plugin.
 set -eu
 
 CFG="/tmp/cfg"
@@ -80,6 +81,7 @@ sleep 10
 echo "new indexes: $(($(grep -c "dupes: indexed" /tmp/log) - INDEXED))"
 
 echo "-- a new edited version while another recording grows:"
+COUNTS="$(grep -c "counted the candidates of [0-9]* of" /tmp/log)"
 grow "${VIDEO}/${SRC}/${REC}" 60 &
 sleep 2
 SCANS="$(grep -c "scanner thread ended" /tmp/log)"
@@ -92,6 +94,19 @@ grep -E "scanner thread|dupes: (indexed|counted|the file)" /tmp/log \
         | tail -n 6 | sed -E "s/^... .. (..:..:..).*vdr: /\1 /"
 svdrpsend PLUG dupes DUPES "${NEW}/${REC}" 3 | grep -E "^900" \
         | cut -c1-100
+
+echo "-- the error count of a recording changes (as after GENINDEX):"
+waitFor "counted the candidates of [0-9]* of" "${COUNTS}" 120 > /dev/null
+INFO="${VIDEO}/${SRC}/${REC}/info"
+sed -i "/^O /d" "${INFO}"
+echo "O 4711" >> "${INFO}"
+SCANS="$(grep -c "scanner thread ended" /tmp/log)"
+INDEXED="$(grep -c "dupes: indexed" /tmp/log)"
+touch "${VIDEO}/.update"
+waitFor "scanner thread ended" "${SCANS}" 120 > /dev/null
+echo "indexed after $(waitFor "dupes: indexed" "${INDEXED}" 30)"
+grep -E "scanner thread|dupes: (indexed|counted|the )" /tmp/log \
+        | tail -n 4 | sed -E "s/^... .. (..:..:..).*vdr: /\1 /"
 
 echo "-- MainMenu = 0, the key macro opens the plugin:"
 key User1

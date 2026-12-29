@@ -21,7 +21,7 @@
 #define SERIESMINSIZE      5     // folders with fewer recordings have no series words
 #define SERIESSHARE        0.15  // words in more than this share of a folder belong to the series
 #define QUIETTIME          3000  // ms without changes to the recordings' texts before the index is rebuilt
-#define DETAILSTIME        60000 // ms until the index is rebuilt when only lengths, errors or resolutions have changed
+#define DETAILSTIME        60000 // ms until the index is rebuilt when only lengths or resolutions have changed
 #define FETCHRETRY         60000 // ms until the decisions are fetched again after a failure
 
 cDupesIndexer DupesIndexer;
@@ -498,14 +498,15 @@ void cDupesIndex::Significant(int Index, int Max, std::vector<std::string> &Word
 
 // --- cDupesSignature -------------------------------------------------------
 
-enum eDupesChange { dcNone, dcDetails, dcTexts };
+enum eDupesChange { dcNone, dcDetails, dcErrors, dcTexts };
 
 class cDupesSignature {
 private:
   uint64_t texts;          // of the file names and texts, which the candidates depend on
-  uint64_t details;        // of the lengths, errors and resolutions, which are only shown
+  uint64_t errors;         // of the error counts, which are only shown
+  uint64_t details;        // of the lengths and resolutions, which are only shown
 public:
-  cDupesSignature(void) { texts = details = 0; }
+  cDupesSignature(void) { texts = errors = details = 0; }
   cDupesSignature(const cRecordings *Recordings);
        ///< Must be called with the recordings locked.
   eDupesChange Compare(const cDupesSignature &Signature) const;
@@ -532,16 +533,19 @@ static uint64_t MixText(uint64_t Hash, const char *Text)
 
 cDupesSignature::cDupesSignature(const cRecordings *Recordings)
 {
-  texts = details = 0;
+  texts = errors = details = 0;
   for (const cRecording *Recording = Recordings->First(); Recording; Recording = Recordings->Next(Recording)) {
       uint64_t t = MixText(14695981039346656037ULL, Recording->FileName());
+      uint64_t e = t;
       uint64_t d = MixNumber(t, Recording->NumFrames());
       if (const cRecordingInfo *Info = Recording->Info()) {
          t = MixText(MixText(MixText(t, Info->Title()), Info->ShortText()), Info->Description());
-         d = MixNumber(MixNumber(MixNumber(d, Info->Errors()), Info->FrameHeight()), int64_t(Info->FramesPerSecond() * 1000));
+         e = MixNumber(e, Info->Errors());
+         d = MixNumber(MixNumber(d, Info->FrameHeight()), int64_t(Info->FramesPerSecond() * 1000));
          }
       // sums, so that the order of the list doesn't matter:
       texts += t;
+      errors += e;
       details += d;
       }
 }
@@ -550,6 +554,8 @@ eDupesChange cDupesSignature::Compare(const cDupesSignature &Signature) const
 {
   if (texts != Signature.texts)
      return dcTexts;
+  if (errors != Signature.errors)
+     return dcErrors;
   if (details != Signature.details)
      return dcDetails;
   return dcNone;
@@ -588,7 +594,8 @@ void cDupesIndexer::Action(void)
   cDupesSignature Seen;    // of the recordings when they were last looked at
   cTimeMs Quiet;
   cTimeMs FetchRetry;
-  bool Pending = false;    // the index needs to be rebuilt
+  bool Pending = false;    // the index needs to be rebuilt...
+  bool Soon = false;       // ...QUIETTIME after the last change, not DETAILSTIME
   bool Recount = true;     // the counts of all recordings are outdated
   bool Fetched = false;
   auto Changed = [&](int Timeout) {
@@ -601,7 +608,12 @@ void cDupesIndexer::Action(void)
        }
     if (Change == dcTexts) {
        dsyslog("dupes: the file names or texts of the recordings have changed");
-       Recount = true;
+       Recount = Soon = true;
+       Quiet.Set(QUIETTIME);
+       }
+    else if (Change == dcErrors && !Soon) {
+       dsyslog("dupes: the error counts of the recordings have changed");
+       Soon = true;
        Quiet.Set(QUIETTIME);
        }
     else if (Change == dcDetails && !Pending)
@@ -617,12 +629,12 @@ void cDupesIndexer::Action(void)
            Fetched = DupesDecisions.Fetch(Setup.SVDRPDefaultHost);
            FetchRetry.Set(FETCHRETRY);
            if (DupesDecisions.State() != DecisionsState) {
-              Pending = Recount = true;
+              Pending = Soon = Recount = true;
               Quiet.Set(0);
               }
            }
         if (Pending && Quiet.TimedOut()) {
-           Pending = false;
+           Pending = Soon = false;
            if (*Setup.SVDRPDefaultHost) {
               int DecisionsState = DupesDecisions.State();
               Fetched = DupesDecisions.Fetch(Setup.SVDRPDefaultHost);
