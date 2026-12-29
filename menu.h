@@ -9,6 +9,7 @@
 
 #include <vdr/osdbase.h>
 #include <vdr/thread.h>
+#include <set>
 #include <string>
 
 class cMenuDupesFolder : public cOsdMenu {
@@ -36,6 +37,8 @@ private:
   std::string oldFileName; // where the recording was before it was renamed or replaced another one
   bool edited;             // the recording at the top is an edited version
   bool topBusy;            // ... and is being recorded, cut, moved or copied
+  bool showDistinct;       // show the candidates decided to be no duplicates
+  std::set<std::string> revealed; // candidates decided to be no duplicates in this list, which stay visible
   int indexState;
   int handlerState;
   cStateKey recordingsStateKey;
@@ -43,6 +46,7 @@ private:
   void Set(void);
   void KeepPosition(int OldCurrent);
   void SetHelpKeys(void);
+  eOSState Decide(void);
   eOSState Delete(void);
   eOSState Replace(void);
 public:

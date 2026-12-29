@@ -8,8 +8,9 @@ Raspberry Pi, with the recordings on a server and shared via NFS.
 
 | File | What |
 |---|---|
-| `dupes.c` | plugin class, SVDRP (`DUPES`, `REPLACE`, `GENINDEX`, `STAT`, `BENCH`), `MainThreadHook()` |
+| `dupes.c` | plugin class, SVDRP (`DUPES`, `REPLACE`, `GENINDEX`, `DECIDE`, `DECISIONS`, `STAT`, `BENCH`), `MainThreadHook()` |
 | `index.c/.h` | `cDupesIndex` (entries, words, features, score), `cDupesIndexer` (thread) |
+| `decisions.c/.h` | `cDupesDecisions` (the user's decisions, file `decisions.conf`), `DupesDecide()` sends them to the default SVDRP host |
 | `genindex.c/.h` | `cDupesIndexGenerator` (thread, queue): new index files with `GenerateIndex()`; `DupesRequestIndex()` asks the default SVDRP host |
 | `text.c/.h` | normalization, words, part/sequel numbers, production year |
 | `menu.c/.h` | folder menu, list of duplicates, info, delete/replace, return after replay |
@@ -45,8 +46,9 @@ Raspberry Pi, with the recordings on a server and shared via NFS.
   item vanishes. After a replay started from a list ends, `cStatus::Replaying`
   + `MainThreadHook()` + `cRemote::CallPlugin("dupes")` reopen that list.
 - **Keys in the list** follow VDR's Recordings menu: Red play, Yellow
-  delete, Blue replace (only if both are edited versions), Ok info. Green is
-  reserved for "duplicate yes/no". In the info, Blue opens VDR's own menu
+  delete, Blue replace (only if both are edited versions), Ok info. Green
+  decides on the candidate under the cursor: undecided → duplicate → no
+  duplicate → undecided. In the info, Blue opens VDR's own menu
   "Edit recording" (`cMenuRecordingEdit`, exported by `2.8.4-rm9`), Red
   has a new index file generated, which also counts the errors anew.
 - **New index files** belong to the VDR that owns the recordings: with a
@@ -63,6 +65,21 @@ Raspberry Pi, with the recordings on a server and shared via NFS.
   the skin has it (asked via fontconfig), else ☒. Replace copies the
   description (and short text, if missing) of the deleted recording to the
   kept one if that has none; a list of cuts ("Schnitte: ...") stays.
+- **Decisions** are per pair, keyed by the name of each recording's `.rec`
+  directory plus its title (`cDupesEntry::key`): it stays when a recording
+  is renamed, moved or cut, so a decision holds for the edited version too.
+  PES recordings lose it when priority or lifetime change (VDR renames
+  their directory). Like new index files, they belong to the VDR that owns
+  the recordings: with a default SVDRP host, Green sends `PLUG dupes DECIDE
+  <line>` there and only caches the decision here; clients fetch all of them
+  (`DECISIONS`) before each index build, and every 60 s until that works.
+  The file `decisions.conf` in the plugin's config directory has one line
+  per pair: `y`/`n`, time, both keys (sorted), `FEATURESVERSION`, the
+  features as `name=value` — the data for learning the weights. Undecided
+  removes the line. "No" hides the candidate in lists and counts; a line at
+  the end of the list shows them again; a candidate set to "no" stays
+  visible until the list is closed. Replace stores "yes". No inference over
+  third recordings: a decision holds for its pair only.
 
 ## Conventions
 
@@ -103,8 +120,8 @@ Raspberry Pi, with the recordings on a server and shared via NFS.
 No OSD in the rig; menus are driven with `svdrpsend HITK`, the plugin opened
 with a key macro (`User1 @dupes` in `keymacros.conf`).
 
-1. **Image** `vdrcuttest`: put a VDR source tree (e.g. `git archive` of the
-   vdr repo's `integration/2.8.4`) into `tools/rig/src`, then
+1. **Image** `vdrcuttest`: put a VDR source tree (`git archive` of the vdr
+   repo's current tag, at least `2.8.4-rm9`) into `tools/rig/src`, then
    `docker build -t vdrcuttest tools/rig`. `dummydev` is an output device
    that swallows everything.
 2. **Data**: `tools/fetch-data.sh HOST /srv/vdr/video DATADIR` (read only;
@@ -119,8 +136,12 @@ with a key macro (`User1 @dupes` in `keymacros.conf`).
 4. **Scripts** (run in the container like `rig.sh`): `bench.sh` (timing),
    `menutest.sh` (folders, list, info, play, return), `returntest.sh`
    (list reopens after replay), `replacetest.sh` (replace on a copy of the
-   volume — never on the volume itself), `crash.sh` (under gdb with
-   `catch throw`; installs gdb).
+   volume — never on the volume itself; also checks that Replace stores
+   "yes"), `crash.sh` (under gdb with `catch throw`; installs gdb).
+   `decisiontest.sh` runs on the host: a server and a client in two
+   containers (`decisionvdr.sh`), Green on the client, hidden candidates,
+   a decision made on the server, the file after a restart. The plugin's
+   menu opens a moment after the key macro; keys sent before are lost.
 5. **Analysis** of the scoring: `evaluate.py`, `gray.py`, `neu.py`;
    `learn.py` learns the weights of the features (automatic labels from the
    archive structure proved too noisy — it needs decisions of the user).
@@ -130,8 +151,8 @@ second.
 
 ## Open
 
-- Green: "duplicate yes/no", stored (SQLite planned) with the features of
-  the pair — the data for learning the weights.
+- Learning the weights from the decisions (from about 200 on, see
+  `SCORING.md`).
 - Entry from VDR's "Edit recording" menu: needs a patch on the VDR core.
 - Error counts of old recordings (VDR 2.4.6 didn't count them): Red in the
   info does it for one recording; still open is doing it for all recordings

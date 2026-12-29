@@ -45,10 +45,28 @@ SVDRP commands:
   DUPES <recording> [ <max> ]   list the candidates for duplicates
   GENINDEX [ <recording> ]      generate a new index file (and count the
                                 errors anew), or show what is queued
+  DECIDE <decision>             store a decision (sent by clients)
+  DECISIONS                     list the decisions
   STAT                          size of the index and time to build it
 
 In the info of a recording, Red has a new index file generated: by the
 SVDRP default host if one is set (the VDR that holds the recordings,
 which then needs this plugin too), else by this VDR.
+
+Decisions:
+----------
+In the list of duplicates, Green decides whether the candidate under the
+cursor is a duplicate of the recording at the top: each press switches
+from undecided to "duplicate" to "no duplicate" and back to undecided.
+A candidate decided to be no duplicate is left out of the list and of
+the counts in the folders; the line at the end of a list that tells how
+many have been left out shows them again when selected with Ok. Replacing
+a recording (Blue) decides that the two are duplicates.
+
+The decisions are kept in the file decisions.conf in the plugin's config
+directory, by the SVDRP default host if one is set (which then needs this
+plugin too), else by this VDR. Each line holds a decision on two
+recordings, with what the plugin knew about them at the time, so that the
+decisions can later be used to improve the comparison.
 
 tools/prototype.py is the prototype the comparison was developed with.

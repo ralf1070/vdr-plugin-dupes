@@ -147,9 +147,12 @@ same name, "Das Ende der Zukunft 1" / "2" (part number without parentheses),
 "Herr der Fliegen (1)" / "(2)" (part number only in the folder), metadata as
 names ("Nachrichten für Kinder", "Drama-Serie, USA 2016"). Sure non-duplicates
 can be taken from the structure, sure duplicates cannot. Positive examples
-must come from the user's decisions (Green, planned): from about 200 decisions
-on, weights learned from them replace the formula if they predict the
-decisions better in a cross-validation.
+must come from the user's decisions (Green and Replace, stored since 0.6.0 in
+`decisions.conf` with the features of the pair): from about 200 decisions on,
+weights learned from them replace the formula if they predict the decisions
+better in a cross-validation. Decisions exist only for candidates above
+`SCORETHRESHOLD`, so learned weights may reorder and hide candidates, but not
+decide which pairs become candidates.
 
 ## Known gaps
 

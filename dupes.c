@@ -7,6 +7,7 @@
 #include <vdr/plugin.h>
 #include <vdr/remote.h>
 #include <vdr/videodir.h>
+#include "decisions.h"
 #include "genindex.h"
 #include "index.h"
 #include "menu.h"
@@ -21,6 +22,8 @@ private:
   cString ListCandidates(const char *Option, int &ReplyCode);
   cString Replace(const char *Option, int &ReplyCode);
   cString GenerateIndex(const char *Option, int &ReplyCode);
+  cString Decide(const char *Option, int &ReplyCode);
+  cString ListDecisions(int &ReplyCode);
 public:
   cPluginDupes(void);
   virtual ~cPluginDupes() override;
@@ -45,6 +48,7 @@ cPluginDupes::~cPluginDupes()
 
 bool cPluginDupes::Start(void)
 {
+  DupesDecisions.Load(ConfigDirectory(Name()));
   DupesIndexer.Start();
   DupesStartStatus();
   return true;
@@ -120,6 +124,25 @@ cString cPluginDupes::GenerateIndex(const char *Option, int &ReplyCode)
   return "Regenerating index file";
 }
 
+cString cPluginDupes::Decide(const char *Option, int &ReplyCode)
+{
+  if (const char *Error = DupesTakeDecision(Option ? Option : "")) {
+     ReplyCode = 554;
+     return Error;
+     }
+  return "Decision saved";
+}
+
+cString cPluginDupes::ListDecisions(int &ReplyCode)
+{
+  cString List = DupesDecisions.List();
+  if (isempty(List)) {
+     ReplyCode = 901;
+     return "No decisions";
+     }
+  return List;
+}
+
 cString cPluginDupes::ListCandidates(const char *Option, int &ReplyCode)
 {
   char *Buffer = strdup(Option ? Option : "");
@@ -178,6 +201,17 @@ const char **cPluginDupes::SVDRPHelpPages(void)
     "    errors anew. The recording must be a TS recording and not in use.\n"
     "    Without <recording>, show the recording being processed and those\n"
     "    waiting.",
+    "DECIDE <decision>\n"
+    "    Store a decision whether two recordings are duplicates, as sent by a\n"
+    "    client that has this VDR as its default host. <decision> is a line as\n"
+    "    in DECISIONS; '-' instead of 'y' or 'n', without the features, removes\n"
+    "    the decision.",
+    "DECISIONS\n"
+    "    List the decisions whether two recordings are duplicates, one line\n"
+    "    each, its fields separated by tabs: 'y' or 'n', the time, the keys of\n"
+    "    the two recordings (the name of the directory and the title), the\n"
+    "    version of the features and the features of the pair. Reply code 901\n"
+    "    if there are none.",
     "STAT\n"
     "    Show the size of the index and how long it took to build.",
     "BENCH [ <max> ]\n"
@@ -196,6 +230,10 @@ cString cPluginDupes::SVDRPCommand(const char *Command, const char *Option, int 
      return Replace(Option, ReplyCode);
   if (strcasecmp(Command, "GENINDEX") == 0)
      return GenerateIndex(Option, ReplyCode);
+  if (strcasecmp(Command, "DECIDE") == 0)
+     return Decide(Option, ReplyCode);
+  if (strcasecmp(Command, "DECISIONS") == 0)
+     return ListDecisions(ReplyCode);
   if (strcasecmp(Command, "BENCH") == 0 || strcasecmp(Command, "STAT") == 0) {
      std::shared_ptr<cDupesIndex> Index = DupesIndexer.Index();
      if (!Index) {

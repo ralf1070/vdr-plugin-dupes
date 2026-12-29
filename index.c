@@ -5,7 +5,9 @@
  */
 
 #include "index.h"
+#include "decisions.h"
 #include "text.h"
+#include <vdr/config.h>
 #include <algorithm>
 #include <map>
 #include <math.h>
@@ -19,6 +21,7 @@
 #define SERIESMINSIZE      5     // folders with fewer recordings have no series words
 #define SERIESSHARE        0.15  // words in more than this share of a folder belong to the series
 #define QUIETTIME          10000 // ms without changes to the recordings before the index is rebuilt
+#define FETCHRETRY         60000 // ms until the decisions are fetched again after a failure
 
 cDupesIndexer DupesIndexer;
 
@@ -86,6 +89,12 @@ double cDupesFeatures::HandScore(void) const
   return Score;
 }
 
+cString cDupesFeatures::ToString(void) const
+{
+  return cString::sprintf("cosine=%s label=%s labelOnly=%s contained=%d oneDescription=%d namesUnique=%d title=%s titles=%d sequel=%d part=%d yearDiff=%d yearKnown=%d",
+    *dtoa(cosine, "%.4f"), *dtoa(label, "%.4f"), *dtoa(labelOnly, "%.4f"), contained, oneDescription, namesUnique, *dtoa(title, "%.4f"), titles, sequel, part, yearDiff, yearKnown);
+}
+
 // --- cDupesIndex -----------------------------------------------------------
 
 cDupesIndex::cDupesIndex(void)
@@ -133,6 +142,15 @@ void cDupesIndex::Add(const cRecording *Recording)
             }
         }
      }
+  // The name of the directory stays the same when the recording is renamed,
+  // moved or cut; with old PES recordings it holds priority and lifetime
+  // instead of the channel, so the title tells them apart:
+  const char *Slash = strrchr(e.fileName.c_str(), '/');
+  e.key = std::string(Slash ? Slash + 1 : e.fileName.c_str()) + " " + e.title;
+  for (size_t i = 0; i < e.key.size(); i++) {
+      if (e.key[i] == '\t' || e.key[i] == '\n' || e.key[i] == '\r')
+         e.key[i] = ' ';
+      }
   entries.push_back(e);
 }
 
@@ -414,10 +432,23 @@ void cDupesIndex::Summarize(int Index) const
   std::vector<cDupesCandidate> List;
   Candidates(Index, entries.size(), List);
   int n = 0;
-  while (n < int(List.size()) && List[n].score >= SCORETHRESHOLD)
-        n++;
-  bests[Index] = List.empty() ? 0 : List[0].score;
+  double Best = 0;
+  for (size_t c = 0; c < List.size() && List[c].score >= SCORETHRESHOLD; c++) {
+      if (DupesDecisions.Get(entries[Index].key, entries[List[c].index].key) == ddDistinct)
+         continue;
+      if (n++ == 0)
+         Best = List[c].score;
+      }
+  bests[Index] = Best;
   counts[Index] = n;
+}
+
+void cDupesIndex::SummarizeKeys(const std::string &KeyA, const std::string &KeyB) const
+{
+  for (size_t i = 0; i < entries.size(); i++) {
+      if (entries[i].key == KeyA || entries[i].key == KeyB)
+         Summarize(i);
+      }
 }
 
 void cDupesIndex::Folder(const std::string &Folder, std::vector<std::pair<std::string, int> > &SubFolders, std::vector<int> &Recordings) const
@@ -493,15 +524,30 @@ void cDupesIndexer::Action(void)
 {
   cStateKey StateKey;
   cTimeMs Quiet;
+  cTimeMs FetchRetry;
   bool Pending = false;
+  bool Fetched = false;
   while (Running()) {
         if (cRecordings::GetRecordingsRead(StateKey, 100)) {
            StateKey.Remove();
            Pending = true;
            Quiet.Set(QUIETTIME);
            }
+        if (!Fetched && !Pending && *Setup.SVDRPDefaultHost && FetchRetry.TimedOut()) {
+           int DecisionsState = DupesDecisions.State();
+           Fetched = DupesDecisions.Fetch(Setup.SVDRPDefaultHost);
+           FetchRetry.Set(FETCHRETRY);
+           if (DupesDecisions.State() != DecisionsState) {
+              Pending = true;
+              Quiet.Set(0);
+              }
+           }
         if (Pending && Quiet.TimedOut()) {
            Pending = false;
+           if (*Setup.SVDRPDefaultHost) {
+              Fetched = DupesDecisions.Fetch(Setup.SVDRPDefaultHost);
+              FetchRetry.Set(FETCHRETRY);
+              }
            cTimeMs Time;
            std::shared_ptr<cDupesIndex> NewIndex(new cDupesIndex);
            {

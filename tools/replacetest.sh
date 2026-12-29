@@ -15,6 +15,7 @@ until grep -q "dupes: indexed" /tmp/log; do sleep 1; done
 s() { svdrpsend PLUG dupes "$@" | grep -E "^[0-9]{3}[- ]" | grep -v "^22[01]" | cut -c1-150; }
 echo "-- DUPES der neuen, geschnittenen Fassung:"; s DUPES "$NEW" 3
 echo "-- REPLACE:"; s REPLACE "$NEW" "$OLD"
+echo "-- the decision stored with it:"; s DECISIONS
 echo "-- Dateisystem:"
 find "/tmp/video/Serien/Krimi/Tatort/Schimanski/%Zabou" "/tmp/video/Serien/Krimi/Tatort:_Zabou" -maxdepth 1 | sed 's|/tmp/video/||'
 echo "-- resume der verschobenen Aufnahme (vorher keine, die alte hatte I 100000):"

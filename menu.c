@@ -5,6 +5,7 @@
  */
 
 #include "menu.h"
+#include "decisions.h"
 #include "genindex.h"
 #include "index.h"
 #include <vdr/menu.h>
@@ -149,6 +150,7 @@ private:
   bool edited;
   bool top;                // the recording a list is about
   bool busy;               // being recorded, cut, moved or copied
+  eDupesDecision decision; // on this recording and the one the list is about
 public:
   cDupesItem(const char *Text, const std::string &Folder, const std::string &FileName, const std::string &Path = "", bool Edited = false, bool Top = false, bool Busy = false);
   virtual void SetMenuItem(cSkinDisplayMenu *DisplayMenu, int Index, bool Current, bool Selectable) override;
@@ -158,7 +160,9 @@ public:
   bool Edited(void) const { return edited; }
   bool Top(void) const { return top; }
   bool Busy(void) const { return busy; }
+  eDupesDecision Decision(void) const { return decision; }
   void SetPathParts(size_t Common, size_t NameStart) { common = Common; nameStart = NameStart; }
+  void SetDecision(eDupesDecision Decision) { decision = Decision; }
   };
 
 cDupesItem::cDupesItem(const char *Text, const std::string &Folder, const std::string &FileName, const std::string &Path, bool Edited, bool Top, bool Busy)
@@ -172,6 +176,7 @@ cDupesItem::cDupesItem(const char *Text, const std::string &Folder, const std::s
   edited = Edited;
   top = Top;
   busy = Busy;
+  decision = ddUndecided;
 }
 
 static std::string ShortenPath(const std::string &FullPath, size_t Common, size_t NameStart, const cFont *Font, int Width)
@@ -296,6 +301,9 @@ const char *DupesReplace(const std::string &FileName, const std::string &Duplica
   NewFileName.clear();
   if (InUse(FileName, MainThread) || InUse(Duplicate, MainThread))
      return trNOOP("Recording is in use!");
+  std::shared_ptr<cDupesIndex> Index = DupesIndexer.Index();
+  int a = Index ? Index->Find(FileName.c_str()) : -1;
+  int b = Index ? Index->Find(Duplicate.c_str()) : -1;
   // move the recording to the place and name of the duplicate first, so
   // that nothing is lost if that fails:
   int OldResume = -1, OldFrames = 0, NewResume = -1, NewFrames = 0;
@@ -337,6 +345,15 @@ const char *DupesReplace(const std::string &FileName, const std::string &Duplica
      }
   if (!DeleteRecording(Duplicate))
      return trNOOP("Error while deleting recording!");
+  if (a < 0 || b < 0) {
+     esyslog("dupes: %s or %s not in the index, decision not saved", FileName.c_str(), Duplicate.c_str());
+     return trNOOP("Decision not saved!");
+     }
+  cString Message;
+  if (!DupesDecide(*Index, a, b, ddDuplicate, Message)) {
+     esyslog("dupes: decision on %s and %s not saved: %s", FileName.c_str(), Duplicate.c_str(), *Message);
+     return trNOOP("Decision not saved!");
+     }
   return NULL;
 }
 
@@ -465,6 +482,7 @@ public:
   const cDupesEntry *entry;
   double score;            // -1 for the recording the list is about
   bool busy;
+  eDupesDecision decision;
   int minutes;
   int netMinutes;
   double ErrorsPerHour(void) const { return entry->errors >= 0 && minutes > 0 ? entry->errors * 60.0 / minutes : -1; }
@@ -494,6 +512,7 @@ cMenuDupesList::cMenuDupesList(const std::string &FileName)
 {
   edited = false;
   topBusy = false;
+  showDistinct = false;
   indexState = -1;
   helpCurrent = -2;
   handlerState = 0;
@@ -508,7 +527,15 @@ void cMenuDupesList::SetHelpKeys(void)
   helpCurrent = Current();
   cDupesItem *Item = dynamic_cast<cDupesItem *>(Get(Current()));
   bool Replaceable = Item && !Item->Top() && Item->Edited() && edited && !Item->Busy() && !topBusy;
-  SetHelp(Item ? tr("Button$Play") : NULL, NULL, Item && !Item->Busy() ? tr("Button$Delete") : NULL, Replaceable ? tr("Button$Replace") : NULL);
+  const char *Decide = NULL;
+  if (Item && !Item->Top()) {
+     switch (Item->Decision()) {
+       case ddUndecided: Decide = tr("Button$Duplicate"); break;
+       case ddDuplicate: Decide = tr("Button$No duplicate"); break;
+       case ddDistinct:  Decide = tr("Button$Undecided"); break;
+       }
+     }
+  SetHelp(Item ? tr("Button$Play") : NULL, Decide, Item && !Item->Busy() ? tr("Button$Delete") : NULL, Replaceable ? tr("Button$Replace") : NULL);
 }
 
 void cMenuDupesList::Set(void)
@@ -546,12 +573,19 @@ void cMenuDupesList::Set(void)
   cDupesRow Row;
   Row.entry = &Index->Entry(i);
   Row.score = -1;
+  Row.decision = ddUndecided;
   Rows.push_back(Row);
+  int Hidden = 0;
   for (size_t c = 0; c < Candidates.size() && Candidates[c].score >= SCORETHRESHOLD; c++) {
       Row.entry = &Index->Entry(Candidates[c].index);
       if (IsGone(Row.entry->fileName))
          continue;
       Row.score = Candidates[c].score;
+      Row.decision = DupesDecisions.Get(Rows[0].entry->key, Row.entry->key);
+      if (Row.decision == ddDistinct && !showDistinct && !revealed.count(Row.entry->fileName)) {
+         Hidden++;
+         continue;
+         }
       Rows.push_back(Row);
       }
   {
@@ -562,9 +596,13 @@ void cMenuDupesList::Set(void)
         }
   }
   size_t Best = 0;
+  int Versions = 0; // the rows that may be the best version
   for (size_t r = 0; r < Rows.size(); r++) {
       Rows[r].minutes = Rows[r].entry->Minutes();
       Rows[r].netMinutes = Rows[r].entry->NetMinutes();
+      if (Rows[r].decision == ddDistinct)
+         continue;
+      Versions++;
       if (r && Rows[r].Compare(Rows[Best]) > 0)
          Best = r;
       }
@@ -588,6 +626,8 @@ void cMenuDupesList::Set(void)
       const cDupesRow &Row = Rows[r];
       const cDupesEntry &e = *Row.entry;
       cString Score = Row.score < 0 ? cString("»") : FormatScore(Row.score);
+      if (Row.decision != ddUndecided)
+         Score = Row.decision == ddDuplicate ? tr("Decision$yes") : tr("Decision$no");
       cString Length = Row.minutes < 0 ? cString("?") : cString::sprintf("%d'", Row.minutes);
       cString Net = e.edited || Row.netMinutes < 0 ? cString("") : cString::sprintf("(%d')", Row.netMinutes);
       double Errors = Row.ErrorsPerHour();
@@ -595,16 +635,22 @@ void cMenuDupesList::Set(void)
       if (!e.hasDescription)
          Quality = cString::sprintf("%s %s", *Quality, TextMissing);
       std::string Path = e.folder.empty() ? e.name : FolderPath(e.folder) + "/" + e.name;
-      cString Text = cString::sprintf("%s%s\t%s\t%s\t%s\t%s\t%s", r == Best && Rows.size() > 1 ? "*" : "", *Score, *Length, *Net, *Quality, *FormatDate(e.start), Path.c_str());
+      cString Text = cString::sprintf("%s%s\t%s\t%s\t%s\t%s\t%s", r == Best && Versions > 1 ? "*" : "", *Score, *Length, *Net, *Quality, *FormatDate(e.start), Path.c_str());
       std::string FileName = r ? e.fileName : fileName;
       cDupesItem *Item = new cDupesItem(Text, "", FileName, Path, e.edited, r == 0, Row.busy);
       Item->SetPathParts(Common.size(), Path.size() - e.name.size());
+      Item->SetDecision(Row.decision);
       Add(Item, FileName == Selected);
       if (r == 0)
          Add(new cOsdItem("", osUnknown, false)); // sets the recording apart from its candidates
       }
-  dsyslog("dupes: list of %s with %d candidates", fileName.c_str(), int(Rows.size()) - 1);
-  if (Rows.size() == 1)
+  dsyslog("dupes: list of %s with %d candidates, %d hidden", fileName.c_str(), int(Rows.size()) - 1, Hidden);
+  if (Hidden) {
+     if (Rows.size() > 1)
+        Add(new cOsdItem("", osUnknown, false));
+     Add(new cOsdItem(cString::sprintf(tr("%d hidden as no duplicates"), Hidden), osUser1));
+     }
+  else if (Rows.size() == 1)
      Add(new cOsdItem(tr("No duplicates found"), osUnknown, false));
   KeepPosition(OldCurrent);
   SetHelpKeys();
@@ -660,9 +706,45 @@ eOSState cMenuDupesList::Replace(void)
   return osContinue;
 }
 
+eOSState cMenuDupesList::Decide(void)
+{
+  cDupesItem *Item = dynamic_cast<cDupesItem *>(Get(Current()));
+  std::shared_ptr<cDupesIndex> Index = DupesIndexer.Index();
+  if (!Item || Item->Top() || !Index)
+     return osContinue;
+  int a = Index->Find(fileName.c_str());
+  if (a < 0 && !oldFileName.empty())
+     a = Index->Find(oldFileName.c_str());
+  int b = Index->Find(Item->FileName().c_str());
+  if (a < 0 || b < 0)
+     return osContinue;
+  eDupesDecision Decision = ddUndecided;
+  switch (DupesDecisions.Get(Index->Entry(a).key, Index->Entry(b).key)) {
+    case ddUndecided: Decision = ddDuplicate; break;
+    case ddDuplicate: Decision = ddDistinct; break;
+    case ddDistinct:  Decision = ddUndecided; break;
+    }
+  cString Message;
+  if (!DupesDecide(*Index, a, b, Decision, Message)) {
+     Skins.Message(mtError, Message);
+     return osContinue;
+     }
+  if (Decision == ddDistinct)
+     revealed.insert(Item->FileName()); // until the list is closed
+  Set();
+  Display();
+  return osContinue;
+}
+
 eOSState cMenuDupesList::ProcessKey(eKeys Key)
 {
   eOSState state = cOsdMenu::ProcessKey(Key);
+  if (state == osUser1) { // the line with the number of hidden candidates
+     showDistinct = true;
+     Set();
+     Display();
+     return osContinue;
+     }
   if (state == osUserRecRenamed || state == osUserRecMoved) {
      if (cMenuDupesInfo *Info = dynamic_cast<cMenuDupesInfo *>(SubMenu())) {
         if (Info->OldFileName() == fileName) {
@@ -691,6 +773,7 @@ eOSState cMenuDupesList::ProcessKey(eKeys Key)
                      return osReplay;
                      }
                   break;
+       case kGreen:  return Decide();
        case kYellow: return Delete();
        case kBlue:   return Replace();
        default: break;

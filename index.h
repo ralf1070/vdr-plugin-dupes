@@ -16,6 +16,7 @@
 #include <vector>
 
 #define SCORETHRESHOLD  0.30 // candidates below this are not listed
+#define FEATURESVERSION 1    // stored with each decision; raise when the meaning of a feature changes
 
 cString DupesRelativePath(const std::string &FileName);
        ///< Returns the path of the recording with the given FileName relative to
@@ -28,6 +29,7 @@ size_t DescriptionLength(const std::string &Description);
 class cDupesEntry {
 public:
   std::string fileName;    // full path of the recording's directory
+  std::string key;         // the name of the recording's directory and its title, see Key()
   std::string folder;      // as in cRecording::Folder()
   std::string name;        // as in cRecording::BaseName()
   std::string channel;
@@ -80,6 +82,8 @@ public:
   bool yearKnown;          // both have a production year
   double HandScore(void) const;
        ///< Returns the score of the hand-tuned formula, between 0 and 1.
+  cString ToString(void) const;
+       ///< Returns the features as "name=value", separated by blanks.
   };
 
 class cDupesCandidate {
@@ -118,8 +122,11 @@ public:
        ///< and doesn't need any lock.
   int Count(void) const { return entries.size(); }
   void Summarize(int Index) const;
-       ///< Counts the candidates of the recording at Index that reach SCORETHRESHOLD.
-       ///< May run while other threads use the index.
+       ///< Counts the candidates of the recording at Index that reach SCORETHRESHOLD
+       ///< and haven't been decided to be no duplicates. May run while other
+       ///< threads use the index.
+  void SummarizeKeys(const std::string &KeyA, const std::string &KeyB) const;
+       ///< Counts the candidates of the recordings with the given keys again.
   void TakeSummaries(const cDupesIndex &Index);
        ///< Takes the counts of the recordings that are also in the given Index, so
        ///< that they are shown until they are counted again.
@@ -169,6 +176,8 @@ public:
   int State(void) const { return state; }
        ///< Returns a number that changes whenever the index or the counts of its
        ///< candidates change, so that menus know when to refresh.
+  void Changed(void) { state++; }
+       ///< Tells the menus to refresh.
   };
 
 extern cDupesIndexer DupesIndexer;

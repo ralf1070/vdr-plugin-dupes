@@ -82,3 +82,31 @@ msgstr "Index neu bauen"
 
 msgid "Regenerate the index file?"
 msgstr "Index-Datei regenerieren?"
+
+msgid "Error while saving the decisions!"
+msgstr "Fehler beim Speichern der Entscheidungen!"
+
+msgid "Invalid decision"
+msgstr "Ungültige Entscheidung"
+
+msgid "Decision not saved!"
+msgstr "Entscheidung nicht gespeichert!"
+
+msgid "Button$Duplicate"
+msgstr "Dublette"
+
+msgid "Button$No duplicate"
+msgstr "Keine Dublette"
+
+msgid "Button$Undecided"
+msgstr "Offen"
+
+msgid "Decision$yes"
+msgstr "ja"
+
+msgid "Decision$no"
+msgstr "nein"
+
+#, c-format
+msgid "%d hidden as no duplicates"
+msgstr "%d als keine Dublette ausgeblendet"
