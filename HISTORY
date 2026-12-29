@@ -1,6 +1,11 @@
 VDR Plugin 'dupes' Revision History
 -----------------------------------
 
+2026-12-29: Version 0.7.2
+
+- After a replay the list opens again; leaving it returns to where it was
+  opened from, VDR's recordings menu or the plugin's folders.
+
 2026-12-29: Version 0.7.1
 
 - A replay from a list opened in VDR's recording info returns to VDR's
