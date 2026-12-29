@@ -1,6 +1,13 @@
 VDR Plugin 'dupes' Revision History
 -----------------------------------
 
+2026-12-29: Version 0.8.0
+
+- The entry in VDR's main menu can be hidden when a key in the recording
+  info opens the list.
+- New recordings and cuts are counted within seconds; marks, resume and
+  scans no longer delay the index.
+
 2026-12-29: Version 0.7.2
 
 - After a replay the list opens again; leaving it returns to where it was
