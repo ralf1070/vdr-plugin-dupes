@@ -1,6 +1,10 @@
 VDR Plugin 'dupes' Revision History
 -----------------------------------
 
+2026-12-29: Version 0.8.1
+
+- Recordings still being recorded no longer delay counting a new one.
+
 2026-12-29: Version 0.8.0
 
 - The entry in VDR's main menu can be hidden when a key in the recording
