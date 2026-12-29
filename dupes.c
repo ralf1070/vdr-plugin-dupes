@@ -95,7 +95,7 @@ bool cPluginDupes::Service(const char *Id, void *Data)
      if (!Data)
         return true;
      RecordingInfoKey_v1_0 *Key = (RecordingInfoKey_v1_0 *)Data;
-     Key->menu = new cMenuDupesList(Key->recording->FileName());
+     Key->menu = new cMenuDupesList(Key->recording->FileName(), false);
      return true;
      }
   return false;

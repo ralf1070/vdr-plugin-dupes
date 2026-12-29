@@ -506,12 +506,13 @@ int cDupesRow::Compare(const cDupesRow &Row) const
   return entry->start > Row.entry->start ? 1 : entry->start < Row.entry->start ? -1 : 0;
 }
 
-cMenuDupesList::cMenuDupesList(const std::string &FileName)
+cMenuDupesList::cMenuDupesList(const std::string &FileName, bool ReturnAfterReplay)
 :cOsdMenu(tr("Duplicates"), ListTabs[0], ListTabs[1], ListTabs[2], ListTabs[3], ListTabs[4])
 ,fileName(FileName)
 {
   edited = false;
   topBusy = false;
+  returnAfterReplay = ReturnAfterReplay;
   showDistinct = false;
   distinctLine = NULL;
   indexState = -1;
@@ -770,8 +771,10 @@ eOSState cMenuDupesList::ProcessKey(eKeys Key)
        case kRed: if (Item) {
                      dsyslog("dupes: playing %s", Item->FileName().c_str());
                      cReplayControl::SetRecording(Item->FileName().c_str());
-                     LastList = fileName;
-                     Played = Item->FileName();
+                     if (returnAfterReplay) {
+                        LastList = fileName;
+                        Played = Item->FileName();
+                        }
                      return osReplay;
                      }
                   break;

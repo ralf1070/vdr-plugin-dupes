@@ -60,7 +60,10 @@ Raspberry Pi, with the recordings on a server and shared via NFS.
   the vdr branch `feature/recording-info-keys` (`2.8.4-rm11`). dupes
   defines its own copy of the data structure, as services do, so it
   compiles without that patch; the key is then never offered. Without
-  candidates dupes doesn't take the key, so VDR's own action stays.
+  candidates dupes doesn't take the key, so VDR's own action stays. A
+  list opened there doesn't reopen after a replay started from it
+  (`returnAfterReplay`): VDR returns to its recordings menu, as after any
+  replay started there.
 - **New index files** belong to the VDR that owns the recordings: with a
   default SVDRP host set, Red sends `PLUG dupes GENINDEX <path relative to
   the video directory>` there, else it queues the recording here. So dupes
