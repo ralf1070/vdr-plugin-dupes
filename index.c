@@ -607,7 +607,8 @@ void cDupesIndexer::Action(void)
        Seen = Signature;
        }
     if (Change == dcTexts) {
-       dsyslog("dupes: the file names or texts of the recordings have changed");
+       if (!Soon)
+          dsyslog("dupes: the file names or texts of the recordings have changed");
        Recount = Soon = true;
        Quiet.Set(QUIETTIME);
        }
