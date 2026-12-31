@@ -231,6 +231,53 @@ static bool IsNumber(const std::string &s)
   return true;
 }
 
+static const char *NumberWords[] = {
+  "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun", "zehn", "elf", "zwölf",
+  NULL
+  };
+#define FIRSTNUMBERWORD 2 // the number NumberWords[0] stands for
+
+static int SpelledNumber(const std::string &Word)
+{
+  for (int i = 0; NumberWords[i]; i++) {
+      if (Word == NumberWords[i])
+         return i + FIRSTNUMBERWORD;
+      }
+  return 0;
+}
+
+static std::string LabelForm(const std::string &Word)
+{
+  if (IsNumber(Word) && Word[0] != '0') {
+     int n = atoi(Word.c_str()) - FIRSTNUMBERWORD;
+     if (n >= 0 && n < int(sizeof(NumberWords) / sizeof(NumberWords[0])) - 1)
+        return NumberWords[n];
+     }
+  return Word;
+}
+
+void SplitLabelWords(const char *s, std::vector<std::string> &Words)
+{
+  std::string Text;
+  for (const char *p = s ? s : ""; *p; p++) {
+      if (*p == '(') {
+         const char *q = p + 1;
+         while (*q && (isdigit((unsigned char)*q) || strchr(" -/", *q)))
+               q++;
+         if (*q == ')' && q > p + 1) {
+            Text += ' ';
+            p = q;
+            continue;
+            }
+         }
+      Text += *p;
+      }
+  size_t First = Words.size();
+  SplitWords(Text.c_str(), Words);
+  for (size_t i = First; i + 1 < Words.size(); i++)
+      Words[i] = LabelForm(Words[i]);
+}
+
 bool IsWord(const std::string &Word)
 {
   return Utf8Length(Word) >= MINWORDLENGTH && !IsNumber(Word) && StopWordSet.find(Word) == StopWordSet.end();
@@ -290,6 +337,8 @@ int SequelNumber(const char *Title)
       const std::string &w = Words[i];
       if (IsNumber(w) && w.size() <= 2 && w != "0" && w != "1")
          return atoi(w.c_str());
+      if (int n = SpelledNumber(w))
+         return n;
       if (int n = RomanNumber(w))
          return n;
       }

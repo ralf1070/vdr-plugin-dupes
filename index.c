@@ -180,14 +180,21 @@ void cDupesIndex::Build(void)
         { &e.description, 1 },
         };
       for (int t = 0; t < 3; t++) {
+          if (t <= 1) {
+             std::vector<std::string> Labels;
+             SplitLabelWords(Texts[t].text->c_str(), Labels);
+             for (size_t l = 0; l < Labels.size(); l++) {
+                 if (!IsLabelWord(Labels[l]))
+                    continue;
+                 if (t == 0)
+                    e.titleLabelWords.push_back(WordId(Labels[l]));
+                 e.labelWords.push_back(WordId(Labels[l]));
+                 }
+             }
           std::vector<std::string> Words;
           SplitWords(Texts[t].text->c_str(), Words);
           for (size_t w = 0; w < Words.size(); w++) {
               const std::string &Word = Words[w];
-              if (t == 0 && IsLabelWord(Word))
-                 e.titleLabelWords.push_back(WordId(Word));
-              if (t <= 1 && IsLabelWord(Word))
-                 e.labelWords.push_back(WordId(Word));
               if (!IsWord(Word))
                  continue;
               int Id = WordId(Word);
@@ -284,8 +291,12 @@ void cDupesIndex::BuildSeriesWords(void)
       std::unordered_map<int, int> Count;
       for (size_t m = 0; m < Members.size(); m++) {
           const cDupesEntry &e = entries[Members[m]];
+          std::set<int> Ids; // label words count too: "fünf" from "Babylon 5" is no term
           for (size_t t = 0; t < e.terms.size(); t++)
-              Count[e.terms[t].first]++;
+              Ids.insert(e.terms[t].first);
+          Ids.insert(e.labelWords.begin(), e.labelWords.end());
+          for (std::set<int>::const_iterator i = Ids.begin(); i != Ids.end(); i++)
+              Count[*i]++;
           }
       std::vector<int> &Words = seriesWords[f->first];
       double Limit = std::max(2.0, Members.size() * SERIESSHARE);

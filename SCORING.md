@@ -59,6 +59,29 @@ is open).
 Troopers 3", "Kokowääh 2") means another film. Numbers in parentheses are
 left to the part number.
 
+**Numbers 2–12 the same as spelled out** ("7" / "sieben"): a spelled
+number is a sequel number like the digit, and a digit inside a title or
+short text is a name word like the spelled number — not in parentheses
+("(4)", "(5-8)") and not at the end ("Meglos 2", "Babylon 5"), where it
+numbers a part or sequel. Case (2026-12-31): "Die Tür mit den 7
+Schlössern" was not found for "Die Tür mit den sieben Schlössern" — the 7
+was read as a sequel number (× 0.35) and "sieben" was a name word the
+other lacked. Tried and dropped: leaving spelled numbers out of the words
+(like digits) lost "Sieben" / "Sieben" (the only name word) and listed
+episodes that differ only by it ("Tag vier" / "Tag fünf"); turning every
+digit into a name word lost the cut "Meglos" against "Meglos 2", and "vier"
+became so common (from "(4)") that it was dropped as a name word.
+
+**Series words include the name words.** A word in more than a share of a
+folder's recordings is the series' name and left out of the comparison;
+until 2026-12-31 only the words of the texts counted, not the name words
+of title and short text ("zwei" is a stop word, so "Ein Fall für zwei"
+kept it as a name word in every episode). Over the whole archive
+(2026-12-31, together with the numbers above): 564 pairs fewer, almost all
+different episodes of one series (401 in "Hör mal, wer da hämmert!", 106
+in "Ein Fall für zwei", 18 in "Mission Erde"); 3 added, episodes of the
+same name in different series at 0.31–0.35.
+
 **Part number** "(1)", "(2)", "Teil 3": a different one means another part.
 Case: Akte X "Redux (1)" / "Redux (2)".
 

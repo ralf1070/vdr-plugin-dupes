@@ -26,9 +26,15 @@ bool IsLabelWord(const std::string &Word);
      ///< Returns true if Word is long enough, is not a number and not an article.
      ///< These are the words that name a film or an episode, where words like
      ///< "new" or "two" count.
+void SplitLabelWords(const char *s, std::vector<std::string> &Words);
+     ///< Like SplitWords(), but the numbers 2 to 12 become German words ("Die Tür
+     ///< mit den 7 Schlössern": "sieben"), so that they count as label words
+     ///< the same as spelled out. Not in parentheses ("(4)", "(5-8)") and not at
+     ///< the end ("Meglos 2", "Babylon 5"): there they number parts and sequels.
 int SequelNumber(const char *Title);
-     ///< Returns the number of a sequel in Title ("Ice Age 4", "Superman II"),
-     ///< or 0 if there is none. Parts in parentheses ("(2)") are not sequels.
+     ///< Returns the number of a sequel in Title ("Ice Age 4", "Superman II",
+     ///< "Die sieben Samurai"), or 0 if there is none. Parts in parentheses
+     ///< ("(2)") are not sequels.
 int PartNumber(const char *s);
      ///< Returns the number of a part in s ("(2)", "(2/3)", "Teil 2"), or 0.
 bool Episode(std::string &Text, int &Season, int &Number);
