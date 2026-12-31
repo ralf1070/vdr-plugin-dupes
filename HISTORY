@@ -1,6 +1,14 @@
 VDR Plugin 'dupes' Revision History
 -----------------------------------
 
+2026-12-31: Version 0.8.4
+
+- A title with a number in digits is found for the same title with the
+  number spelled out ("Die Tür mit den 7 Schlössern" / "... sieben
+  Schlössern").
+- Different episodes of a series are listed less often as duplicates of
+  each other.
+
 2026-12-30: Version 0.8.3
 
 - While VDR scans the video directory, the log no longer reports every
