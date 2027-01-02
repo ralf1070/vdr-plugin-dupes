@@ -57,6 +57,7 @@ REC="$(grep "dupes: list of" /tmp/log | tail -n 1 \
         | sed -E 's/.*dupes: list of (.*) with [0-9]+ candidates.*/\1/')"
 echo "list of ${REC}"
 BEFORE="$(( $(stat -c %s "${REC}/index") / 8 ))"
+printf '0:00:10.00\n0:01:00.00\n' > "${REC}/marks"
 
 echo "-- the recording grows for 20 s while the list is open"
 # as at the start of a cut, VDR's list of recordings changes
@@ -78,5 +79,15 @@ if [ "${SHOWN}" == "${FINAL}" ]; then
     echo "ok    the final length"
 else
     echo "FAIL  the final length"
+fi
+# only a rebuild of the list (logged) reads the marks, not the updates of
+# the lengths after it
+LOADS="$(awk '/dupes: list of/ { n = 0 } /loading .*\/marks/ { n++ }
+        END { print n + 0 }' /tmp/log)"
+echo "the marks were read ${LOADS} times after the last rebuild"
+if [ "${LOADS}" -eq 0 ]; then
+    echo "ok    the marks"
+else
+    echo "FAIL  the marks"
 fi
 [ -d "/proc/${PID}" ] && echo "vdr is still running" || echo "vdr crashed"

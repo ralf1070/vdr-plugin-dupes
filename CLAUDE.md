@@ -78,6 +78,15 @@ Raspberry Pi, with the recordings on a server and shared via NFS.
   (`dloReplay`); leaving it returns `osRecordings` after
   `cMenuRecordings::SetRecording()`, so VDR opens its recordings menu at
   that recording. A list from the plugin's folders reopens inside them.
+  If the recording has left the folder it was opened in (`ListOpenedAt`;
+  Replace, or a new name from the info), `ReturnTo()` picks the recording
+  of that folder VDR's menu shows after it: the order from VDR
+  (`GetRecordingsSortMode()`, `cRecording::Compare()`, the old place as
+  a `cRecording` of its file name), the arrangement of
+  `cMenuRecordings::Set()` mirrored (a subfolder once, at its first
+  recording; runs of recordings reversed when sorted by time descending).
+  Only a recording will do: VDR opens a subfolder the menu is positioned
+  at. Reason (2027-01-02): the menu opened in the new folder.
 - **New index files** belong to the VDR that owns the recordings: with a
   default SVDRP host set, Red sends `PLUG dupes GENINDEX <path relative to
   the video directory>` there, else it queues the recording here. So dupes
@@ -99,7 +108,9 @@ Raspberry Pi, with the recordings on a server and shared via NFS.
   a growing file up to 3 s old (measured; `acregmax` 60 s, hence 70 s).
   A scan of the video directory doesn't read it again for known
   recordings. `dupes: final length of …` (debug log) marks the last
-  reading of a row.
+  reading of a row. A refresh (`Set(true)`) keeps the net lengths from
+  the last full `Set()`: `NetMinutes()` reads the marks, and VDR logs
+  every reading (0.8.5 did so every second during a cut).
 - **Best version** (`cDupesRow::Compare()`): HD, then with description, then
   errors per hour, net length, newer. A missing description is marked in
   the quality column: U+E01D of VDRSymbols (`20100612-rm2`) if the font of
@@ -201,7 +212,12 @@ with a key macro (`User1 @dupes` in `keymacros.conf`).
    can't show whether a long scan (Pi: ~50 s) holds up the index.
    `lengthtest.sh`: a recording grows for 20 s while its list is open; the
    list reads its length a last time 70 s after the last change, with the
-   final value.
+   final value, and it reads the marks only when it is built anew.
+   `movereturntest.sh [name]`: a list from the info, a replay, Replace
+   moves the recording to another folder; Back must lead to the
+   recording VDR's own menu shows after it (measured there with
+   Down/Up first). With VDR's defaults, as on a client; `name` sorts the
+   folder by name first.
 5. **Analysis** of the scoring: `evaluate.py`, `gray.py`, `neu.py`;
    `learn.py` learns the weights of the features (automatic labels from the
    archive structure proved too noisy — it needs decisions of the user).

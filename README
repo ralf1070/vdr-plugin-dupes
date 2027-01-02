@@ -88,6 +88,12 @@ or blue; the key replaces what VDR does with it. A recording without
 duplicates leaves the key to VDR. Without the patch the plugin works as
 before.
 
+After a replay started from such a list, the list opens again; leaving
+it opens VDR's recordings menu at the recording. If the recording has
+been moved to a different folder meanwhile (Replace, or a new name), the
+menu opens in the folder it was in, at the recording that follows it
+there as VDR sorts that folder (or the one before it).
+
 With a key set up, "Show in main menu" can take the plugin's entry out
 of VDR's main menu. Only do that with the patch. The folders with all
 duplicates and the new index stay at hand through a key macro

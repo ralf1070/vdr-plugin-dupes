@@ -1,6 +1,14 @@
 VDR Plugin 'dupes' Revision History
 -----------------------------------
 
+2027-01-02: Version 0.8.6
+
+- The list of duplicates no longer reads the editing marks every time it
+  updates a length.
+- Leaving a list opened from VDR's recording info after a replay returns
+  to the folder it was opened in, also when the recording has been moved
+  away meanwhile.
+
 2027-01-02: Version 0.8.5
 
 - The list of duplicates shows the final length of a recording right

@@ -16,6 +16,7 @@
 #include <vdr/status.h>
 #include <vdr/videodir.h>
 #include <fontconfig/fontconfig.h>
+#include <algorithm>
 #include <map>
 #include <set>
 #include <sys/stat.h>
@@ -33,6 +34,7 @@ static const int ListTabs[] = { 6, 5, 6, 10, 9 }; // the columns of a list befor
 
 static std::string LastList;   // the list a recording was played from
 static bool LastListFromRecordings = false; // ... opened from VDR's recording info
+static std::string ListOpenedAt; // the recording whose info the list was opened from
 static std::string Played;     // the recording played from it
 static bool ReturnPending = false;
 static bool Returning = false; // the plugin is called to reopen LastList
@@ -534,6 +536,8 @@ cMenuDupesList::cMenuDupesList(const std::string &FileName, eDupesListOrigin Ori
   edited = false;
   topBusy = false;
   origin = Origin;
+  if (origin == dloRecordingInfo)
+     ListOpenedAt = FileName;
   showDistinct = false;
   distinctLine = NULL;
   indexState = -1;
@@ -570,8 +574,10 @@ void cMenuDupesList::Set(bool Refresh)
   Clear();
   distinctLine = NULL;
   helpCurrent = -2;
-  std::map<std::string, tLive> WasLive;
-  WasLive.swap(live);
+  std::map<std::string, tLive> OldLive;
+  OldLive.swap(live);
+  std::map<std::string, int> OldMarksMinutes;
+  OldMarksMinutes.swap(marksMinutes);
   if (cRecordings::GetRecordingsRead(recordingsStateKey))
      recordingsStateKey.Remove();
   RecordingsHandler.StateChanged(handlerState);
@@ -636,10 +642,16 @@ void cMenuDupesList::Set(bool Refresh)
          l.busy = Row.busy || Writing[r];
          l.frames = Row.frames;
          }
-      else if (WasLive.count(Row.fileName))
+      else if (OldLive.count(Row.fileName))
          dsyslog("dupes: final length of %s: %d frames", Row.fileName.c_str(), Row.frames);
       Row.minutes = Row.frames >= 0 ? Row.entry->Minutes(Row.frames) : Row.entry->Minutes();
-      Row.netMinutes = Row.entry->edited ? Row.minutes : Row.entry->NetMinutes();
+      if (Row.entry->edited)
+         Row.netMinutes = Row.minutes;
+      else {
+         std::map<std::string, int>::const_iterator n = OldMarksMinutes.find(Row.fileName);
+         Row.netMinutes = Refresh && n != OldMarksMinutes.end() ? n->second : Row.entry->NetMinutes();
+         marksMinutes[Row.fileName] = Row.netMinutes;
+         }
       if (Rows[r].decision == ddDistinct)
          continue;
       Versions++;
@@ -746,12 +758,70 @@ eOSState cMenuDupesList::Replace(void)
   return osContinue;
 }
 
+// Returns the recording VDR's recordings menu shall open at, so that it shows
+// the folder Opened was in: Current if it is in that folder, otherwise the
+// recording of the folder itself that follows Opened in the menu (or precedes
+// it). Returns Current if there is none: VDR opens a subfolder the menu is
+// positioned at.
+static std::string ReturnTo(const std::string &Opened, const std::string &Current)
+{
+  if (!Setup.RecordingDirs || Opened.empty())
+     return Current;
+  cRecording Old(Opened.c_str());
+  if (!Old.Name())
+     return Current;
+  std::string Folder(*Old.Folder());
+  std::string Prefix = Folder.empty() ? "" : Folder + FOLDERDELIMCHAR;
+  char *Dir = ExchangeChars(strdup(Folder.c_str()), true);
+  GetRecordingsSortMode(Folder.empty() ? cVideoDirectory::Name() : *cString::sprintf("%s/%s/", cVideoDirectory::Name(), Dir));
+  free(Dir);
+  LOCK_RECORDINGS_READ;
+  const cRecording *Recording = Recordings->GetByName(Current.c_str());
+  if (Recording && Folder == *Recording->Folder())
+     return Current;
+  std::vector<const cRecording *> InFolder(1, &Old);
+  for (const cRecording *r = Recordings->First(); r; r = Recordings->Next(r)) {
+      if (strncmp(r->Name(), Prefix.c_str(), Prefix.size()) == 0 && strcmp(r->FileName(), Old.FileName()) != 0)
+         InFolder.push_back(r);
+      }
+  std::sort(InFolder.begin(), InFolder.end(), [](const cRecording *a, const cRecording *b) { return a->Compare(*b) < 0; });
+  // the items as cMenuRecordings::Set() arranges them, a subfolder at its first recording:
+  std::vector<std::pair<const cRecording *, bool> > Items; // true for a subfolder
+  std::set<std::string> SubFolders;
+  bool Descending = Setup.RecSortingDirection == rsdDescending && RecordingsSortMode == rsmTime;
+  size_t Last = std::string::npos;
+  for (size_t i = 0; i < InFolder.size(); i++) {
+      const char *Name = InFolder[i]->Name() + Prefix.size();
+      const char *Delim = strchr(Name, FOLDERDELIMCHAR);
+      if (Delim && !SubFolders.insert(std::string(Name, Delim)).second)
+         continue;
+      if (Descending && !Delim && Last != std::string::npos && !Items[Last].second)
+         Items.insert(Items.begin() + Last, std::make_pair(InFolder[i], false));
+      else {
+         Items.push_back(std::make_pair(InFolder[i], Delim != NULL));
+         Last = Items.size() - 1;
+         }
+      }
+  size_t At = 0;
+  while (At < Items.size() && Items[At].first != &Old)
+        At++;
+  for (size_t i = At + 1; i < Items.size(); i++) {
+      if (!Items[i].second)
+         return Items[i].first->FileName();
+      }
+  for (size_t i = At; i-- > 0; ) {
+      if (!Items[i].second)
+         return Items[i].first->FileName();
+      }
+  return Current;
+}
+
 eOSState cMenuDupesList::Leave(void)
 {
   LastList.clear();
   if (origin != dloReplay)
      return osBack;
-  cMenuRecordings::SetRecording(fileName.c_str());
+  cMenuRecordings::SetRecording(ReturnTo(ListOpenedAt, fileName).c_str());
   return osRecordings;
 }
 

@@ -60,6 +60,7 @@ private:
     };
   std::map<std::string, tLive> live; // the recordings in the list whose length may still change
   cTimeMs liveCheck;
+  std::map<std::string, int> marksMinutes; // the net lengths from the editing marks, by file name
   void Set(bool Refresh = false);
        ///< Refresh is true when only the lengths have changed.
   bool LengthsChanged(void);
@@ -74,7 +75,8 @@ public:
   cMenuDupesList(const std::string &FileName, eDupesListOrigin Origin = dloDupes);
        ///< When a replay started from the list ends, the list opens again. Leaving
        ///< it then returns to where it was opened from: the plugin's folders, or
-       ///< VDR's recordings menu at the recording.
+       ///< VDR's recordings menu at the recording (or, if it has been moved to a
+       ///< different folder, at the one following it in the folder it was in).
   virtual eOSState ProcessKey(eKeys Key) override;
   };
 
