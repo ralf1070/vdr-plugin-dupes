@@ -57,8 +57,11 @@ public:
   std::vector<std::pair<int, float> > vector;   // TF-IDF, sorted by word
   std::vector<std::pair<int, float> > ranked;   // the same, by weight (descending, stable)
   cDupesEntry(void) { start = 0; pes = edited = hasDescription = false; framesPerSecond = 0; frames = errors = hd = -1; year = part = season = episode = sequel = nameCount = 0; }
-  int Minutes(void) const;
+  int Minutes(void) const { return Minutes(frames); }
        ///< Returns the length in minutes, or -1 if unknown.
+  int Minutes(int Frames) const;
+       ///< Returns the length in minutes of the given number of frames of this
+       ///< recording, or -1 if unknown.
   int NetMinutes(void) const;
        ///< Returns the length of what is kept in minutes: the length of an edited
        ///< recording, or the sum of the parts between its editing marks.

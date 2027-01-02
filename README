@@ -31,6 +31,14 @@ are compared on their own, and numbers of parts ("(2)"), sequels
 The index is built in a thread of its own whenever the list of
 recordings has changed, from what VDR already holds in memory.
 
+The list of duplicates reads the length of each recording it shows from
+its index file. While one of them is being recorded or cut, also by a
+different VDR that shares the video directory, and up to 70 seconds
+after its index file last changed, it reads the lengths anew every
+second. So the list shows the final length of a cut as soon as it is
+there, even when the video directory is mounted over NFS, which may show
+an outdated file size for up to 60 seconds.
+
 Font:
 -----
 The list marks a recording without a description with the symbol U+E01D

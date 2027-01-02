@@ -18,9 +18,12 @@
 #include <fontconfig/fontconfig.h>
 #include <map>
 #include <set>
+#include <sys/stat.h>
 #include <time.h>
 
 #define MAXCANDIDATES  50 // most candidates shown in a list
+#define LIVETIME       70 // s after the last change of its index file that the length of a recording is read anew
+#define LIVEINTERVAL 1000 // ms between the readings of such lengths
 #define MINPATHHEAD     5 // characters of a shortened path that stay visible at its start
 
 #define CHARTEXTMISSING 0xE01D // VDRSymbols: a text page, struck through
@@ -480,11 +483,26 @@ eOSState cMenuDupesFolder::ProcessKey(eKeys Key)
 
 // --- cMenuDupesList --------------------------------------------------------
 
+// Returns the length in frames of the recording FileName, as its index file
+// has it now. Live tells whether that may still change: the recording is in
+// use (Busy), or its index file has changed less than LIVETIME ago. An NFS
+// client may show an outdated size of a file for up to 60 seconds, and VDR
+// keeps the length of a finished recording it has read once.
+static int CurrentFrames(const std::string &FileName, bool Pes, bool Busy, bool &Live)
+{
+  struct stat st;
+  Live = Busy || stat(cIndexFile::IndexFileName(FileName.c_str(), Pes), &st) == 0 && time(NULL) - st.st_mtime < LIVETIME;
+  return cIndexFile::GetLength(FileName.c_str(), Pes);
+}
+
 class cDupesRow {
 public:
   const cDupesEntry *entry;
+  std::string fileName;    // as VDR has it now
   double score;            // -1 for the recording the list is about
   bool busy;
+  bool live;               // its length may still change
+  int frames;
   eDupesDecision decision;
   int minutes;
   int netMinutes;
@@ -543,7 +561,7 @@ void cMenuDupesList::SetHelpKeys(void)
   SetHelp(Item ? tr("Button$Play") : NULL, Decide, Item && !Item->Busy() ? tr("Button$Delete") : NULL, Replaceable ? tr("Button$Replace") : NULL);
 }
 
-void cMenuDupesList::Set(void)
+void cMenuDupesList::Set(bool Refresh)
 {
   std::string Selected;
   int OldCurrent = Current();
@@ -552,6 +570,8 @@ void cMenuDupesList::Set(void)
   Clear();
   distinctLine = NULL;
   helpCurrent = -2;
+  std::map<std::string, tLive> WasLive;
+  WasLive.swap(live);
   if (cRecordings::GetRecordingsRead(recordingsStateKey))
      recordingsStateKey.Remove();
   RecordingsHandler.StateChanged(handlerState);
@@ -594,18 +614,32 @@ void cMenuDupesList::Set(void)
          }
       Rows.push_back(Row);
       }
+  for (size_t r = 0; r < Rows.size(); r++)
+      Rows[r].fileName = r ? Rows[r].entry->fileName : fileName;
+  std::vector<bool> Writing(Rows.size(), false); // also by a different VDR
   {
     LOCK_RECORDINGS_READ;
     for (size_t r = 0; r < Rows.size(); r++) {
-        const cRecording *Recording = Recordings->GetByName(r ? Rows[r].entry->fileName.c_str() : fileName.c_str());
+        const cRecording *Recording = Recordings->GetByName(Rows[r].fileName.c_str());
         Rows[r].busy = !Recording || (Recording->IsInUse() & ~ruReplay) != 0;
+        Writing[r] = Recording && Recording->IsStillRecording();
         }
   }
   size_t Best = 0;
   int Versions = 0; // the rows that may be the best version
   for (size_t r = 0; r < Rows.size(); r++) {
-      Rows[r].minutes = Rows[r].entry->Minutes();
-      Rows[r].netMinutes = Rows[r].entry->NetMinutes();
+      cDupesRow &Row = Rows[r];
+      Row.frames = CurrentFrames(Row.fileName, Row.entry->pes, Row.busy || Writing[r], Row.live);
+      if (Row.live) {
+         tLive &l = live[Row.fileName];
+         l.pes = Row.entry->pes;
+         l.busy = Row.busy || Writing[r];
+         l.frames = Row.frames;
+         }
+      else if (WasLive.count(Row.fileName))
+         dsyslog("dupes: final length of %s: %d frames", Row.fileName.c_str(), Row.frames);
+      Row.minutes = Row.frames >= 0 ? Row.entry->Minutes(Row.frames) : Row.entry->Minutes();
+      Row.netMinutes = Row.entry->edited ? Row.minutes : Row.entry->NetMinutes();
       if (Rows[r].decision == ddDistinct)
          continue;
       Versions++;
@@ -650,7 +684,9 @@ void cMenuDupesList::Set(void)
       if (r == 0)
          Add(new cOsdItem("", osUnknown, false)); // sets the recording apart from its candidates
       }
-  dsyslog("dupes: list of %s with %d candidates, %d hidden", fileName.c_str(), int(Rows.size()) - 1, Hidden);
+  if (!Refresh)
+     dsyslog("dupes: list of %s with %d candidates, %d hidden", fileName.c_str(), int(Rows.size()) - 1, Hidden);
+  liveCheck.Set(LIVEINTERVAL);
   if (Hidden) {
      if (Rows.size() > 1)
         Add(new cOsdItem("", osUnknown, false));
@@ -749,6 +785,16 @@ eOSState cMenuDupesList::Decide(void)
   return osContinue;
 }
 
+bool cMenuDupesList::LengthsChanged(void)
+{
+  for (std::map<std::string, tLive>::const_iterator it = live.begin(); it != live.end(); ++it) {
+      bool Live;
+      if (CurrentFrames(it->first, it->second.pes, it->second.busy, Live) != it->second.frames || !Live)
+         return true;
+      }
+  return false;
+}
+
 eOSState cMenuDupesList::ProcessKey(eKeys Key)
 {
   eOSState state = cOsdMenu::ProcessKey(Key);
@@ -804,6 +850,13 @@ eOSState cMenuDupesList::ProcessKey(eKeys Key)
      if (Changed) {
         Set();
         Display();
+        }
+     else if (!live.empty() && liveCheck.TimedOut()) {
+        liveCheck.Set(LIVEINTERVAL);
+        if (LengthsChanged()) {
+           Set(true);
+           Display();
+           }
         }
      else
         SetHelpKeys();

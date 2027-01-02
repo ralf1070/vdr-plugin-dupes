@@ -9,6 +9,8 @@
 
 #include <vdr/osdbase.h>
 #include <vdr/thread.h>
+#include <vdr/tools.h>
+#include <map>
 #include <set>
 #include <string>
 
@@ -51,7 +53,16 @@ private:
   int handlerState;
   cStateKey recordingsStateKey;
   int helpCurrent;         // the item the help keys were set for
-  void Set(void);
+  struct tLive {
+    bool pes;
+    bool busy;             // in use or still being written
+    int frames;            // the length shown
+    };
+  std::map<std::string, tLive> live; // the recordings in the list whose length may still change
+  cTimeMs liveCheck;
+  void Set(bool Refresh = false);
+       ///< Refresh is true when only the lengths have changed.
+  bool LengthsChanged(void);
   void KeepPosition(int OldCurrent);
   void SetHelpKeys(void);
   eOSState Leave(void);

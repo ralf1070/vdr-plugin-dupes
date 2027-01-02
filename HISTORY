@@ -1,6 +1,12 @@
 VDR Plugin 'dupes' Revision History
 -----------------------------------
 
+2027-01-02: Version 0.8.5
+
+- The list of duplicates shows the final length of a recording right
+  after it has been recorded or cut, also by a different VDR over NFS;
+  until then it updates the length every second.
+
 2026-12-31: Version 0.8.4
 
 - A title with a number in digits is found for the same title with the

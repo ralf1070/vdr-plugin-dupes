@@ -86,6 +86,20 @@ Raspberry Pi, with the recordings on a server and shared via NFS.
   current one when VDR stops: an index file cut short would be taken for the
   whole recording. `GenerateIndex()` leaked its generator up to `2.8.4-rm9`
   (fixed in `-rm10`, `feature/genindex-leak`).
+- **Lengths in a list** don't come from the index: `cMenuDupesList::Set()`
+  reads each row's length from its index file (`cIndexFile::GetLength()`).
+  A row is live while it is in use, still written (`.timer`, also by a
+  different VDR) or its index file changed less than `LIVETIME` (70 s)
+  ago; while a row is live, `ProcessKey()` reads the lengths every second
+  and redraws the list if one changed. Reason (2027-01-02): after a cut on
+  the server the client's list showed a length slightly short of the
+  final one. The index waits a minute for a change of lengths alone, and
+  VDR keeps the length of a finished recording it has read once
+  (`cRecording::NumFrames()`), while the Pi's NFS client shows the size of
+  a growing file up to 3 s old (measured; `acregmax` 60 s, hence 70 s).
+  A scan of the video directory doesn't read it again for known
+  recordings. `dupes: final length of …` (debug log) marks the last
+  reading of a row.
 - **Best version** (`cDupesRow::Compare()`): HD, then with description, then
   errors per hour, net length, newer. A missing description is marked in
   the quality column: U+E01D of VDRSymbols (`20100612-rm2`) if the font of
@@ -185,6 +199,9 @@ with a key macro (`User1 @dupes` in `keymacros.conf`).
    rebuilds the index within seconds, and with `MainMenu = 0` the key
    macro still opens the plugin. The rig's scan takes only about 2 s, so it
    can't show whether a long scan (Pi: ~50 s) holds up the index.
+   `lengthtest.sh`: a recording grows for 20 s while its list is open; the
+   list reads its length a last time 70 s after the last change, with the
+   final value.
 5. **Analysis** of the scoring: `evaluate.py`, `gray.py`, `neu.py`;
    `learn.py` learns the weights of the features (automatic labels from the
    archive structure proved too noisy — it needs decisions of the user).

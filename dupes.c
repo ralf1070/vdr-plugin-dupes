@@ -13,7 +13,7 @@
 #include "menu.h"
 #include "setup.h"
 
-static const char *VERSION        = "0.8.4";
+static const char *VERSION        = "0.8.5";
 static const char *DESCRIPTION    = trNOOP("Find duplicates of recordings");
 static const char *MAINMENUENTRY  = trNOOP("Duplicates");
 

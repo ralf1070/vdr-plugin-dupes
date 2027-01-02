@@ -43,11 +43,11 @@ size_t DescriptionLength(const std::string &Description)
 
 // --- cDupesEntry -----------------------------------------------------------
 
-int cDupesEntry::Minutes(void) const
+int cDupesEntry::Minutes(int Frames) const
 {
-  if (frames <= 0 || framesPerSecond <= 0)
+  if (Frames <= 0 || framesPerSecond <= 0)
      return -1;
-  return int(round(frames / framesPerSecond / 60));
+  return int(round(Frames / framesPerSecond / 60));
 }
 
 int cDupesEntry::NetMinutes(void) const
